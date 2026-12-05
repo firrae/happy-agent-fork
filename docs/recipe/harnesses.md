@@ -67,6 +67,7 @@ providers = ["claude", "claude_alex_acme"]   # default: every type = "claude" pr
 
 [harnesses.kimi_code]                    # shows as "Kimi Code"
 # command = "kimi"                       # optional: a kimi of your choice
+# args = ["acp"]                         # required with command: setting command drops the default args
 
 [harnesses.goose]                        # any ACP agent
 type = "acp"
@@ -83,8 +84,8 @@ Claude Code uses the account's `oauth_token`, `api_key`, `auth_token`, or `confi
 machine's Claude Code login for the built-in `claude`. Codex CLI uses the account's `api_key`, or
 the folder holding its `auth_file` (which must be named `auth.json`) as `CODEX_HOME`, or
 `~/.codex` for the built-in `codex`. Antigravity and OpenCode use their own logins; set `api_key`
-on their harness to use a key instead. Kimi Code uses only its own login and takes no `api_key`. A generic `acp` agent gets credentials only through `env`
-or its own login.
+on their harness to use a key instead. Kimi Code uses only its own login and takes no
+`api_key`. A generic `acp` agent gets credentials only through `env` or its own login.
 
 Then [reload the daemon](../configuration.md#applying-configuration-changes).
 
@@ -95,11 +96,13 @@ harness once per account in the background, opens an empty session without promp
 the models and efforts the agent offers, and keeps the answer. Model IDs are
 `<harness type>/<the agent's own model value>`, such as `claude-code/opus`,
 `codex-cli/gpt-6.1-sol`, `opencode/openai/gpt-5.5`, or `acp/goose/<model>` for a generic agent.
+Kimi Code's own values already start with `kimi-code/`, so its IDs are those values, such as
+`kimi-code/k3`.
 
 The picker lists each account's models from every harness on it: Happy's models and, beside them,
 `Claude Code · Opus` and the rest. Until an agent has answered once, Claude Code, Codex CLI, and
-Antigravity offer a short built-in list; OpenCode, Kimi Code, and generic ACP agents offer nothing. If an
-agent never answers, the daemon log says why, usually a missing login or command.
+Antigravity offer a short built-in list; OpenCode, Kimi Code, and generic ACP agents offer
+nothing. If an agent never answers, the daemon log says why, usually a missing login or command.
 
 The harness picks, hides, and orders from what its agent offers:
 

@@ -18,12 +18,12 @@ Claude Code and Codex have typed APIs, so they use first-party drivers that pres
 as an ACP connection and take steering mid-turn. ACP is for agents without such an API.
 
 Model IDs are `<type>/<the agent's model value>`, or `acp/<harness>/<model>` for a configured ACP
-agent. Their family is `foreign`, so they receive no
+agent (Kimi Code's values already carry the prefix). Their family is `foreign`, so they receive no
 Happy vendor tools: a foreign agent already has its own filesystem and shell. Antigravity is the
 exception: Happy removes its own tools, so Happy hands an `antigravity/` model a Claude-shaped
 shell and file array. The models a type
-lists here are only assumed until the agent reports its own through `modelsFromSelector`; OpenCode
-and the generic `acp` agent assume none. Codex CLI runs the pinned `@openai/codex` this package
+lists here are only assumed until the agent reports its own through `modelsFromSelector`; OpenCode,
+Kimi Code and the generic `acp` agent assume none. Codex CLI runs the pinned `@openai/codex` this package
 depends on, else a `codex` on PATH, else the pinned release through `npx`.
 
 Antigravity is started by `antigravityHappyOnly` as `agy acp --agent happy-<random> --add-dir
@@ -67,8 +67,8 @@ Happy refuses. agy runs in its `default` mode for every Happy mode. It titles it
 MCP call `MCP Tool <name>` (1.5.15) or `Run mcp_happy_<tool>` (1.5.10).
 
 Kimi Code is started as `kimi acp` and signs in with Kimi's own login, so Happy passes it no
-credentials. Its model values are `kimi-code/<model>`, so Happy IDs read `kimi-code/kimi-code/<model>`;
-context windows and thinking efforts (`low`, `high`, `max`) come from a hard-coded catalog, and the
+credentials. Its model values are already `kimi-code/<model>`, Happy's prefix, so Happy IDs are those values
+unchanged (`kimi-code/k3`); values without that prefix are not offered. Context windows and thinking efforts (`low`, `high`, `max`) come from a hard-coded catalog, and the
 `kimi-for-coding-highspeed` model takes no `thinking` option. Happy's permission modes map onto its
 `plan`, `default`, `auto` and `yolo` modes.
 

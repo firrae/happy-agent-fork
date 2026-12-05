@@ -183,7 +183,7 @@ describe("harnesses", () => {
             await root(),
             [
                 "[harnesses.kimi_code]",
-                'command = "/home/steve/.kimi-code/bin/kimi"',
+                'command = "/opt/kimi/bin/kimi"',
                 'env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }',
             ].join("\n"),
         );
@@ -195,9 +195,15 @@ describe("harnesses", () => {
             (r) => r.harnessId === "kimi_code",
         )!;
         expect(foreignAgentStart(route)).toEqual({
-            command: "/home/steve/.kimi-code/bin/kimi",
+            command: "/opt/kimi/bin/kimi",
             env: { KIMI_CODE_NO_AUTO_UPDATE: "1" },
         });
+    });
+
+    it("refuses an api_key on Kimi Code", async () => {
+        await expect(
+            testConfigRootedAt(await root(), ["[harnesses.kimi_code]", 'api_key = "x"'].join("\n")),
+        ).rejects.toThrow("uses Kimi's own login and takes no api_key");
     });
 
     it("refuses Kimi Code settings under [providers]", async () => {
