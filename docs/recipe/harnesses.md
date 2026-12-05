@@ -81,8 +81,8 @@ those accounts, or `enabled = false` to leave only foreign agents.
 Claude Code uses the account's `oauth_token`, `api_key`, `auth_token`, or `config_dir`, or the
 machine's Claude Code login for the built-in `claude`. Codex CLI uses the account's `api_key`, or
 the folder holding its `auth_file` (which must be named `auth.json`) as `CODEX_HOME`, or
-`~/.codex` for the built-in `codex`. Antigravity, OpenCode, and Kimi Code use their own logins; set `api_key`
-on their harness to use a key instead. A generic `acp` agent gets credentials only through `env`
+`~/.codex` for the built-in `codex`. Antigravity and OpenCode use their own logins; set `api_key`
+on their harness to use a key instead. Kimi Code uses only its own login and takes no `api_key`. A generic `acp` agent gets credentials only through `env`
 or its own login.
 
 Then [reload the daemon](../configuration.md#applying-configuration-changes).
