@@ -178,6 +178,37 @@ describe("harnesses", () => {
         });
     });
 
+    it("offers Kimi Code as an account of its own", async () => {
+        const config = await testConfigRootedAt(
+            await root(),
+            [
+                "[harnesses.kimi_code]",
+                'command = "/home/steve/.kimi-code/bin/kimi"',
+                'env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }',
+            ].join("\n"),
+        );
+        expect(config.providerType("kimi_code")).toBe("kimi-code");
+        expect(config.providerName("kimi_code")).toBe("Kimi Code");
+        // No models until the agent has been asked.
+        expect(config.offeredModels.some((m) => m.providerId === "kimi_code")).toBe(false);
+        const route = foreignAgentRoutes(config.configuration).find(
+            (r) => r.harnessId === "kimi_code",
+        )!;
+        expect(foreignAgentStart(route)).toEqual({
+            command: "/home/steve/.kimi-code/bin/kimi",
+            env: { KIMI_CODE_NO_AUTO_UPDATE: "1" },
+        });
+    });
+
+    it("refuses Kimi Code settings under [providers]", async () => {
+        await expect(
+            testConfigRootedAt(
+                await root(),
+                ["[providers.kimi_code]", 'type = "kimi-code"', 'command = "kimi"'].join("\n"),
+            ),
+        ).rejects.toThrow('Configure "kimi-code" agents under [harnesses.kimi_code].');
+    });
+
     it("offers the models an agent reports, picked and ordered by its harness", async () => {
         const config = await testConfigRootedAt(
             await root(),

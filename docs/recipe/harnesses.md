@@ -29,6 +29,7 @@ message. Stop ends the agent's turn and the commands it was running.
 | `codex_cli`   | Codex, through `codex app-server`  | `codex` providers (default all)  | the pinned Codex, a `codex`, or `npx` |
 | `antigravity` | Antigravity, through `agy acp`     | its own login                    | `agy` 1.5.15 or newer, signed in      |
 | `opencode`    | OpenCode, through `opencode acp`   | its own login                    | `opencode` signed in                  |
+| `kimi_code`   | Kimi Code, through `kimi acp`      | its own login                    | `kimi` signed in                      |
 | any, `acp`    | any ACP agent, from its `command`  | its own login                    | that agent, installed and signed in   |
 
 ## Before editing
@@ -64,6 +65,9 @@ providers = ["claude", "claude_alex_acme"]   # default: every type = "claude" pr
 
 [harnesses.opencode]                     # shows as "OpenCode"
 
+[harnesses.kimi_code]                    # shows as "Kimi Code"
+# command = "kimi"                       # optional: a kimi of your choice
+
 [harnesses.goose]                        # any ACP agent
 type = "acp"
 name = "Goose"
@@ -78,7 +82,7 @@ those accounts, or `enabled = false` to leave only foreign agents.
 Claude Code uses the account's `oauth_token`, `api_key`, `auth_token`, or `config_dir`, or the
 machine's Claude Code login for the built-in `claude`. Codex CLI uses the account's `api_key`, or
 the folder holding its `auth_file` (which must be named `auth.json`) as `CODEX_HOME`, or
-`~/.codex` for the built-in `codex`. Antigravity and OpenCode use their own logins; set `api_key`
+`~/.codex` for the built-in `codex`. Antigravity, OpenCode, and Kimi Code use their own logins; set `api_key`
 on their harness to use a key instead. A generic `acp` agent gets credentials only through `env`
 or its own login.
 
@@ -94,7 +98,7 @@ the models and efforts the agent offers, and keeps the answer. Model IDs are
 
 The picker lists each account's models from every harness on it: Happy's models and, beside them,
 `Claude Code · Opus` and the rest. Until an agent has answered once, Claude Code, Codex CLI, and
-Antigravity offer a short built-in list; OpenCode and generic ACP agents offer nothing. If an
+Antigravity offer a short built-in list; OpenCode, Kimi Code, and generic ACP agents offer nothing. If an
 agent never answers, the daemon log says why, usually a missing login or command.
 
 The harness picks, hides, and orders from what its agent offers:
@@ -141,10 +145,10 @@ conversation's permission mode. When the agent asks before an action, Happy answ
 Antigravity is different: Happy removes its own tools, so it acts only through Happy's, inside
 Happy's sandbox (below).
 
-| Happy mode  | Claude Code             | Codex CLI                               | Antigravity                    | Asks the agent makes                                       |
-| ----------- | ----------------------- | --------------------------------------- | ------------------------------ | ---------------------------------------------------------- |
-| Auto        | `auto` (its classifier) | `workspace-write`, its Guardian reviews | `default`, Happy's Auto        | Happy's Auto reviewer decides; the person only if it fails |
-| Full access | `bypassPermissions`     | `danger-full-access`, never asks        | `default`, Happy's Full access | allowed without asking                                     |
+| Happy mode  | Claude Code             | Codex CLI                               | Antigravity                    | Kimi Code | Asks the agent makes                                       |
+| ----------- | ----------------------- | --------------------------------------- | ------------------------------ | --------- | ---------------------------------------------------------- |
+| Auto        | `auto` (its classifier) | `workspace-write`, its Guardian reviews | `default`, Happy's Auto        | `auto`    | Happy's Auto reviewer decides; the person only if it fails |
+| Full access | `bypassPermissions`     | `danger-full-access`, never asks        | `default`, Happy's Full access | `yolo`    | allowed without asking                                     |
 
 A question to the person comes from that harness (`permissionRequest.source = "harness"`), with
 Allow once, Allow for this session when the agent offers it, and Deny. Stop withdraws an open

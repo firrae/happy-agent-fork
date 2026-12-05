@@ -156,7 +156,7 @@ entry decides which of them its own key serves.
 `[harnesses]` says who runs the agent loop on those accounts (`impl/harnesses.ts`). `happy` is
 Happy's own loop and lists the curated models. `claude_code` and `codex_cli` run Claude Code or
 Codex itself on the `claude` or `codex` accounts they accept, and add those agents' models to the
-same accounts. Agents with their own login (`antigravity`, `opencode`, `acp`) become provider
+same accounts. Agents with their own login (`antigravity`, `opencode`, `kimi-code`, `acp`) become provider
 entries under their harness ID while the layers merge, so the registry, enablement, names, and
 catalog treat them as accounts. `impl/createForeignAgentProvider.ts` turns each harness × account
 pair into a route; the registry sends a model with a foreign prefix to that route's agent. Foreign
