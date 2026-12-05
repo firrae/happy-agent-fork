@@ -11,6 +11,7 @@ model, effort and permission mode become its own options, and how credentials re
 | `codex-cli`   | `codex app-server` ([`codexAppServer`](../codexAppServer/README.md)) | `mcp_servers` thread config (HTTP)                   |
 | `antigravity` | ACP, `agy acp` (1.5.15 or newer), as Happy's custom agent            | ACP `mcpServers` (HTTP), named in its agent file     |
 | `opencode`    | ACP, `opencode acp`                                                  | ACP `mcpServers` (HTTP)                              |
+| `kimi-code`   | ACP, `kimi acp`                                                      | ACP `mcpServers` (HTTP)                              |
 | `acp`         | ACP, to the configured `command`                                     | ACP `mcpServers` (HTTP), when the agent accepts them |
 
 Claude Code and Codex have typed APIs, so they use first-party drivers that present themselves
@@ -65,11 +66,17 @@ and always offers `call_tool`, which describes any Happy tool and runs those lef
 Happy refuses. agy runs in its `default` mode for every Happy mode. It titles its own record of an
 MCP call `MCP Tool <name>` (1.5.15) or `Run mcp_happy_<tool>` (1.5.10).
 
+Kimi Code is started as `kimi acp` and signs in with Kimi's own login, so Happy passes it no
+credentials. Its model values are `kimi-code/<model>`, so Happy IDs read `kimi-code/kimi-code/<model>`;
+context windows and thinking efforts (`low`, `high`, `max`) come from a hard-coded catalog, and the
+`kimi-for-coding-highspeed` model takes no `thinking` option. Happy's permission modes map onto its
+`plan`, `default`, `auto` and `yolo` modes.
+
 ## Files
 
 - `ForeignAgent.ts` — the contract each agent fills in, and shared helpers.
 - `foreignAgents.ts` — every built-in agent, by harness type, and the agent behind a harness.
 - `claudeCodeAgent.ts`, `codexCliAgent.ts`, `antigravityAgent.ts`, `opencodeAgent.ts`,
-  `acpGenericAgent.ts` — one each.
+  `kimiCodeAgent.ts`, `acpGenericAgent.ts` — one each.
 - `antigravityHappyOnly.ts` — Antigravity's per-session agent file, launch flags, and the checks
   that keep agy's own tools out.
