@@ -184,6 +184,9 @@ export function validateHarnesses(
         if (harness.type === "acp" && harness.command === undefined) {
             throw new Error(`Harness "${id}" is an ACP agent and must set command.`);
         }
+        if (harness.type === "kimi-code" && harness.apiKey !== undefined) {
+            throw new Error(`Harness "${id}" uses Kimi's own login and takes no api_key.`);
+        }
         if (isOwnLoginHarness(harness)) {
             if (harness.providers !== undefined) {
                 throw new Error(`Harness "${id}" uses its own login and takes no providers.`);

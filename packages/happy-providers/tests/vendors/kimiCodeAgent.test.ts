@@ -10,7 +10,7 @@ const all = kimiCodeAgent.modelsFromSelector([
 ]);
 it("names, windows and efforts come from Kimi's catalog", () => {
     expect(all[0]).toEqual({
-        id: "kimi-code/kimi-code/kimi-for-coding",
+        id: "kimi-code/kimi-for-coding",
         name: "Kimi · K2.8 Preview",
         contextWindow: 1_048_576,
         effortLevels: ["low", "high", "max"],
@@ -25,7 +25,7 @@ it("names, windows and efforts come from Kimi's catalog", () => {
 });
 it("keeps models Kimi adds later, with fallbacks", () => {
     expect(all[3]).toMatchObject({
-        id: "kimi-code/kimi-code/k9",
+        id: "kimi-code/k9",
         name: "Kimi · K9",
         contextWindow: 262_144,
         effortLevels: ["low", "high", "max"],
@@ -33,19 +33,27 @@ it("keeps models Kimi adds later, with fallbacks", () => {
     });
 });
 it("sets model and thinking", () => {
-    expect(kimiCodeAgent.profile.modelOptions!("kimi-code/kimi-code/k3", "low")).toEqual([
+    expect(kimiCodeAgent.profile.modelOptions!("kimi-code/k3", "low")).toEqual([
         { configId: "model", value: "kimi-code/k3" },
         { configId: "thinking", value: "low" },
     ]);
 });
+it("sends max thinking for models that accept it", () => {
+    for (const id of ["kimi-code/k3", "kimi-code/kimi-for-coding"])
+        expect(kimiCodeAgent.profile.modelOptions!(id, "max")).toEqual([
+            { configId: "model", value: id },
+            { configId: "thinking", value: "max" },
+        ]);
+});
+it("drops selector values without the kimi-code/ prefix", () => {
+    expect(kimiCodeAgent.modelsFromSelector([sel("k3", "K3")])).toEqual([]);
+});
 it("never sends thinking for a model without efforts, or for efforts Kimi lacks", () => {
     expect(
-        kimiCodeAgent.profile.modelOptions!("kimi-code/kimi-code/kimi-for-coding-highspeed", "max"),
+        kimiCodeAgent.profile.modelOptions!("kimi-code/kimi-for-coding-highspeed", "max"),
     ).toEqual([{ configId: "model", value: "kimi-code/kimi-for-coding-highspeed" }]);
     for (const effort of ["minimal", "medium", "xhigh", undefined] as const)
-        expect(kimiCodeAgent.profile.modelOptions!("kimi-code/kimi-code/k3", effort)).toHaveLength(
-            1,
-        );
+        expect(kimiCodeAgent.profile.modelOptions!("kimi-code/k3", effort)).toHaveLength(1);
 });
 it("ignores other harnesses' models", () => {
     expect(kimiCodeAgent.profile.modelOptions!("opencode/openai/gpt-5.5", "low")).toEqual([]);

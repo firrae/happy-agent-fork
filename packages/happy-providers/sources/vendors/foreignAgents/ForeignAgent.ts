@@ -28,7 +28,8 @@ export const FOREIGN_AGENT_TYPES: readonly ForeignAgentType[] = [
 
 /**
  * One model a foreign agent serves, under Happy's `<prefix>/<the agent's model value>` ID. The
- * prefix is the agent's type, or `acp/<harness>` for a configured ACP agent.
+ * prefix is the agent's type, or `acp/<harness>` for a configured ACP agent. Kimi Code's values
+ * already start with its prefix and are used unchanged.
  */
 export interface ForeignAgentModel {
     readonly id: string;

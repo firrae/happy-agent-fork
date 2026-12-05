@@ -3,7 +3,6 @@ import type { AcpPermissionMode } from "@/protocol/acp/AcpProvider.js";
 import {
     acpSpawnConnect,
     foreignAgentLaunch,
-    foreignAgentModelName,
     type ForeignAgent,
     type ForeignAgentModel,
 } from "@/vendors/foreignAgents/ForeignAgent.js";
@@ -46,7 +45,8 @@ function effortsOf(value: string): readonly KimiEffort[] {
 
 /**
  * Kimi Code through its own ACP server, `kimi acp`, signed in with Kimi's own login, so Happy
- * hands it no credentials. Models come from Kimi's selector (`kimi-code/<model>`); sizes and
+ * hands it no credentials. Kimi's model values already read `kimi-code/<model>`, Happy's prefix
+ * for this agent, so each is the Happy model ID unchanged and goes back to Kimi as-is; sizes and
  * efforts come from the catalog above, with fallbacks for models Kimi adds later. Happy's
  * permission modes map onto Kimi's `plan`, `default`, `auto` and `yolo` modes.
  */
@@ -58,27 +58,30 @@ export const kimiCodeAgent: ForeignAgent = {
         acpSpawnConnect(foreignAgentLaunch(start, { command: "kimi", args: ["acp"] })),
     models: [],
     modelsFromSelector: (values) =>
-        values.map(({ value, name }): ForeignAgentModel => {
-            const entry = CATALOG[value];
-            const efforts = effortsOf(value);
-            const noEfforts = efforts.length === 0;
-            return {
-                id: `kimi-code/${value}`,
-                name: `Kimi · ${name}`,
-                contextWindow: entry?.contextWindow ?? QUARTER_MILLION,
-                effortLevels: noEfforts ? ["medium"] : efforts,
-                defaultEffort: noEfforts ? "medium" : (entry?.defaultEffort ?? "high"),
-            };
-        }),
+        values
+            // shortcut: Kimi qualifies its own models; an unqualified value could not round-trip through the prefix, so it is not offered.
+            .filter(({ value }) => value.startsWith("kimi-code/"))
+            .map(({ value, name }): ForeignAgentModel => {
+                const entry = CATALOG[value];
+                const efforts = effortsOf(value);
+                const noEfforts = efforts.length === 0;
+                return {
+                    id: value,
+                    name: `Kimi · ${name}`,
+                    contextWindow: entry?.contextWindow ?? QUARTER_MILLION,
+                    effortLevels: noEfforts ? ["medium"] : efforts,
+                    defaultEffort: noEfforts ? "medium" : (entry?.defaultEffort ?? "high"),
+                };
+            }),
     profile: {
         modelOptions: (selected, effort?: SessionReasoningEffort) => {
-            const name = foreignAgentModelName("kimi-code", selected);
-            if (name === undefined) return [];
-            const model = { configId: "model", value: name };
-            const thinking = (effortsOf(name) as readonly (string | undefined)[]).includes(effort)
-                ? [{ configId: "thinking", value: effort! }]
-                : [];
-            return [model, ...thinking];
+            if (selected === undefined || !selected.startsWith("kimi-code/")) return [];
+            const efforts: readonly string[] = effortsOf(selected);
+            const thinking =
+                effort !== undefined && efforts.includes(effort)
+                    ? [{ configId: "thinking", value: effort }]
+                    : [];
+            return [{ configId: "model", value: selected }, ...thinking];
         },
         permissionOptions: (mode) => [{ configId: "mode", value: KIMI_MODES[mode] }],
     },
