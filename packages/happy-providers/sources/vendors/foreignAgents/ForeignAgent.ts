@@ -9,13 +9,20 @@ import type { AcpSelectValue } from "@/protocol/acp/impl/acpConfigOptions.js";
  * The foreign agents Happy can drive, by harness type: Claude Code and Codex through their own
  * typed APIs; Antigravity, OpenCode, and any other agent through the Agent Client Protocol.
  */
-export type ForeignAgentType = "claude-code" | "codex-cli" | "antigravity" | "opencode" | "acp";
+export type ForeignAgentType =
+    | "claude-code"
+    | "codex-cli"
+    | "antigravity"
+    | "opencode"
+    | "kimi-code"
+    | "acp";
 
 export const FOREIGN_AGENT_TYPES: readonly ForeignAgentType[] = [
     "claude-code",
     "codex-cli",
     "antigravity",
     "opencode",
+    "kimi-code",
     "acp",
 ];
 

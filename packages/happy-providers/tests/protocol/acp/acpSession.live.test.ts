@@ -29,6 +29,7 @@ const MODELS: Record<ForeignAgentType, string | undefined> = {
     "claude-code": "claude-code/sonnet",
     "codex-cli": "codex-cli/gpt-6-luna",
     opencode: undefined,
+    "kimi-code": undefined,
     acp: undefined,
 };
 const selected = (process.env.HAPPY_ACP_LIVE ?? "")

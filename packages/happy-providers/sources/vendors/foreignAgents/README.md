@@ -11,6 +11,7 @@ model, effort and permission mode become its own options, and how credentials re
 | `codex-cli`   | `codex app-server` ([`codexAppServer`](../codexAppServer/README.md)) | `mcp_servers` thread config (HTTP)                   |
 | `antigravity` | ACP, `agy acp` (1.5.5 or newer)                                      | ACP `mcpServers` (HTTP)                              |
 | `opencode`    | ACP, `opencode acp`                                                  | ACP `mcpServers` (HTTP)                              |
+| `kimi-code`   | ACP, `kimi acp`                                                      | ACP `mcpServers` (HTTP)                              |
 | `acp`         | ACP, to the configured `command`                                     | ACP `mcpServers` (HTTP), when the agent accepts them |
 
 Claude Code and Codex have typed APIs, so they use first-party drivers that present themselves
@@ -31,9 +32,15 @@ modes are `plan`, `accept-edits`, and `auto`. It never asks before an MCP call, 
 only small MCP tools as functions: larger ones, `create_agent` among them, are left for its model
 to load from a schema file, which it does not reliably do.
 
+Kimi Code is started as `kimi acp` and signs in with Kimi's own login, so Happy passes it no
+credentials. Its model values are `kimi-code/<model>`, so Happy IDs read `kimi-code/kimi-code/<model>`;
+context windows and thinking efforts (`low`, `high`, `max`) come from a hard-coded catalog, and the
+`kimi-for-coding-highspeed` model takes no `thinking` option. Happy's permission modes map onto its
+`plan`, `default`, `auto` and `yolo` modes.
+
 ## Files
 
 - `ForeignAgent.ts` — the contract each agent fills in, and shared helpers.
 - `foreignAgents.ts` — every built-in agent, by harness type, and the agent behind a harness.
 - `claudeCodeAgent.ts`, `codexCliAgent.ts`, `antigravityAgent.ts`, `opencodeAgent.ts`,
-  `acpGenericAgent.ts` — one each.
+  `kimiCodeAgent.ts`, `acpGenericAgent.ts` — one each.
