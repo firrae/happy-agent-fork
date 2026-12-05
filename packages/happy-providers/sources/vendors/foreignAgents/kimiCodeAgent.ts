@@ -1,4 +1,5 @@
 import type { SessionReasoningEffort } from "@/core/SessionRunRequest.js";
+import type { AcpPermissionMode } from "@/protocol/acp/AcpProvider.js";
 import {
     acpSpawnConnect,
     foreignAgentLaunch,
@@ -28,6 +29,14 @@ const CATALOG: Readonly<Record<string, KimiCatalogEntry>> = {
     "kimi-code/k3.1-pro": { contextWindow: MILLION },
     "kimi-code/k3.1-pro-highspeed": { contextWindow: MILLION },
     "kimi-code/k3-256k": { contextWindow: QUARTER_MILLION },
+};
+
+/** Kimi's mode for each Happy permission mode; the Record keeps this exhaustive. */
+const KIMI_MODES: Record<AcpPermissionMode, string> = {
+    read_only: "plan",
+    workspace_write: "default",
+    auto: "auto",
+    full_access: "yolo",
 };
 
 /** Efforts Kimi accepts for an agent model value; unknown models get the full set. */
@@ -71,19 +80,7 @@ export const kimiCodeAgent: ForeignAgent = {
                 : [];
             return [model, ...thinking];
         },
-        permissionOptions: (mode) => [
-            {
-                configId: "mode",
-                value:
-                    mode === "read_only"
-                        ? "plan"
-                        : mode === "workspace_write"
-                          ? "default"
-                          : mode === "auto"
-                            ? "auto"
-                            : "yolo",
-            },
-        ],
+        permissionOptions: (mode) => [{ configId: "mode", value: KIMI_MODES[mode] }],
     },
     credentialEnvironment: () => ({}),
 };
