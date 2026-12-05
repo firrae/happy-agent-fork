@@ -533,6 +533,15 @@ const providerInputSchemas = {
         },
         { additionalProperties: false },
     ),
+    "kimi-code": Type.Object(
+        {
+            ...providerCommonInput,
+            args: Type.Optional(boundedStringArraySchema),
+            command: Type.Optional(configStringSchema),
+            type: Type.Literal("kimi-code"),
+        },
+        { additionalProperties: false },
+    ),
     acp: Type.Object(
         {
             ...providerCommonInput,
@@ -576,6 +585,7 @@ const providerInputSchema = Type.Union([
     providerInputSchemas.grok,
     providerInputSchemas.antigravity,
     providerInputSchemas.opencode,
+    providerInputSchemas["kimi-code"],
     providerInputSchemas.acp,
     providerInputSchemas.smart,
 ]);
@@ -1030,6 +1040,15 @@ const providerSchemas = {
         },
         { additionalProperties: false },
     ),
+    "kimi-code": Type.Object(
+        {
+            ...providerRecordBase,
+            args: Type.Optional(boundedStringArraySchema),
+            command: Type.Optional(configStringSchema),
+            type: Type.Literal("kimi-code"),
+        },
+        { additionalProperties: false },
+    ),
     acp: Type.Object(
         {
             ...providerRecordBase,
@@ -1070,6 +1089,7 @@ const providerSchema = Type.Union([
     providerSchemas.grok,
     providerSchemas.antigravity,
     providerSchemas.opencode,
+    providerSchemas["kimi-code"],
     providerSchemas.acp,
     providerSchemas.smart,
 ]);
@@ -4779,6 +4799,7 @@ const BUILT_IN_HARNESS_NAMES: Readonly<Record<string, string>> = {
     codex_cli: "Codex CLI",
     antigravity: "Antigravity",
     opencode: "OpenCode",
+    kimi_code: "Kimi Code",
 };
 
 function mergeValues(...partials: readonly PartialValues[]): HappyAgentConfigValues {
@@ -5471,6 +5492,7 @@ function normalizeProvider(id: string, value: Record<string, unknown>): Record<s
             };
         case "antigravity":
         case "opencode":
+        case "kimi-code":
         case "acp":
             return {
                 ...normalizeProviderCommon(value),
@@ -5569,6 +5591,7 @@ const CONFIGURED_PROVIDER_TYPES = [
     "openai_compatible",
     "antigravity",
     "opencode",
+    "kimi-code",
     "acp",
     "smart",
 ] as const;
@@ -6571,7 +6594,7 @@ function readProviders(
             throw new Error(`Built-in provider "${id}" must use type "${id}".`);
         }
         if (
-            ["antigravity", "opencode", "acp"].includes(String(type)) &&
+            ["antigravity", "opencode", "kimi-code", "acp"].includes(String(type)) &&
             Object.keys(providerValue).some(
                 (key) => !["type", "enabled", "auto_enable"].includes(key),
             )

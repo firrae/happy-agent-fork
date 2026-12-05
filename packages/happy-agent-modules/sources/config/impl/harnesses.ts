@@ -4,7 +4,7 @@ import { Value } from "@sinclair/typebox/value";
 /**
  * Who runs an agent's loop. `happy` is Happy's own loop on any provider. `claude-code` and
  * `codex-cli` run Claude Code or Codex itself on the `claude` or `codex` accounts they accept.
- * `antigravity`, `opencode`, and `acp` are agents with their own login; each such harness is
+ * `antigravity`, `opencode`, `kimi-code`, and `acp` are agents with their own login; each such harness is
  * offered as an account of its own.
  */
 export const HARNESS_TYPES = [
@@ -13,6 +13,7 @@ export const HARNESS_TYPES = [
     "codex-cli",
     "antigravity",
     "opencode",
+    "kimi-code",
     "acp",
 ] as const;
 export type HarnessType = (typeof HARNESS_TYPES)[number];
@@ -25,7 +26,7 @@ export const ATTACHED_HARNESS_PROVIDER_TYPES = {
 export type AttachedHarnessType = keyof typeof ATTACHED_HARNESS_PROVIDER_TYPES;
 
 /** Harnesses with their own login, offered as accounts under the harness ID. */
-export const OWN_LOGIN_HARNESS_TYPES = ["antigravity", "opencode", "acp"] as const;
+export const OWN_LOGIN_HARNESS_TYPES = ["antigravity", "opencode", "kimi-code", "acp"] as const;
 export type OwnLoginHarnessType = (typeof OWN_LOGIN_HARNESS_TYPES)[number];
 
 /** Built-in harness IDs, whose type is implied. */
@@ -35,6 +36,7 @@ const BUILT_IN_HARNESSES: Readonly<Record<string, HarnessType>> = {
     codex_cli: "codex-cli",
     antigravity: "antigravity",
     opencode: "opencode",
+    kimi_code: "kimi-code",
 };
 
 /** Types that only exist once, under their built-in ID. */
@@ -237,7 +239,7 @@ export function harnessAcceptsProvider(
 /**
  * Foreign harnesses Happy's own loop reaches for by default: those whose models Happy cannot run
  * itself. Happy already runs Claude, GPT, and the rest across providers, so Claude Code, Codex CLI,
- * OpenCode, and unknown ACP agents are opt-in.
+ * OpenCode, Kimi Code, and unknown ACP agents are opt-in.
  */
 const HAPPY_DEFAULT_SUBAGENT_TYPES: readonly HarnessType[] = ["antigravity"];
 
