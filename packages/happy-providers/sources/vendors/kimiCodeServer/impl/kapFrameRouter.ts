@@ -36,8 +36,8 @@ export function kapFrameRouter(
     answer: (interactionId: string, body: unknown) => Promise<void>,
 ): { route(frame: KapFrame): void; flush(): Promise<void> } {
     const itemTypes = new Map<string, string>();
-    /** Permission requests still open, by interaction id; `ended` marks one answered in Kimi's UI. */
-    const open = new Map<string, { ended: boolean }>();
+    /** Permission requests still open, by interaction id; calling it settles one answered in Kimi's UI. */
+    const open = new Map<string, () => void>();
     const inflight = new Set<Promise<unknown>>();
     const errors: unknown[] = [];
     let tail: Promise<unknown> = Promise.resolve();
@@ -124,8 +124,7 @@ export function kapFrameRouter(
     function interaction(frame: Json): void {
         const id = frame["interaction_id"] as string;
         if (frame["status"] === "ended") {
-            const entry = open.get(id);
-            if (entry !== undefined) entry.ended = true;
+            open.get(id)?.();
             return;
         }
         if (frame["status"] !== "pending") return;
@@ -133,29 +132,51 @@ export function kapFrameRouter(
         else if (frame["kind"] === "question") track(ask(id, frame));
     }
 
-    /** The client's reply, or nothing when Kimi's own UI answered first or the client failed. */
+    /**
+     * The client's reply, or undefined once Kimi's own UI answered first. The client API takes no
+     * AbortSignal, so the race settles this at once and the client's late result is dropped.
+     * A client failure throws.
+     */
     async function request(
         id: string,
         params: Omit<acp.RequestPermissionRequest, "sessionId">,
     ): Promise<acp.RequestPermissionResponse | undefined> {
-        const entry = { ended: false };
-        open.set(id, entry);
+        let abort!: () => void;
+        const aborted = new Promise<undefined>((resolve) => (abort = () => resolve(undefined)));
+        open.set(id, abort);
+        const asked = (async () => await client.requestPermission({ sessionId, ...params }))();
+        asked.catch(() => undefined);
         try {
-            // shortcut: the client API takes no AbortSignal, so a request answered elsewhere
-            // stays open until the client closes it and its late result is dropped.
-            const response = await client.requestPermission({ sessionId, ...params });
-            return entry.ended ? undefined : response;
+            return await Promise.race([asked, aborted]);
         } finally {
             open.delete(id);
         }
     }
 
+    /** Answer Kimi even when the client failed, so its interaction does not stay pending. */
+    async function settle(
+        id: string,
+        fallback: unknown,
+        params: Omit<acp.RequestPermissionRequest, "sessionId">,
+    ): Promise<acp.RequestPermissionResponse | undefined> {
+        try {
+            return await request(id, params);
+        } catch (error) {
+            await answer(id, fallback).catch(() => undefined);
+            throw error;
+        }
+    }
+
     async function approve(id: string, frame: Json): Promise<void> {
         const { tool_name: tool, action } = frame["request"] as Json;
-        const response = await request(id, {
-            toolCall: { toolCallId: frame["tool_call_id"], title: action ?? tool },
-            options: OPTIONS,
-        });
+        const response = await settle(
+            id,
+            { kind: "approval", decision: "cancelled" },
+            {
+                toolCall: { toolCallId: frame["tool_call_id"], title: action ?? tool },
+                options: OPTIONS,
+            },
+        );
         if (response === undefined) return;
         const { outcome } = response;
         const choice = outcome.outcome === "selected" ? outcome.optionId : undefined;
@@ -175,18 +196,26 @@ export function kapFrameRouter(
     async function ask(id: string, frame: Json): Promise<void> {
         const questions = (frame["request"] as Json)["questions"] as Json[];
         const [only] = questions;
-        if (questions.length !== 1 || only!["multi_select"] === true) {
+        if (
+            questions.length !== 1 ||
+            only!["multi_select"] === true ||
+            (only!["options"] as Json[]).length === 0
+        ) {
             return await answer(id, { kind: "question", dismissed: true });
         }
         const options = only!["options"] as Json[];
-        const response = await request(id, {
-            toolCall: { toolCallId: frame["tool_call_id"], title: only!["question"] },
-            options: options.map((o) => ({
-                optionId: o["id"],
-                name: o["label"],
-                kind: "allow_once",
-            })),
-        });
+        const response = await settle(
+            id,
+            { kind: "question", dismissed: true },
+            {
+                toolCall: { toolCallId: frame["tool_call_id"], title: only!["question"] },
+                options: options.map((o) => ({
+                    optionId: o["id"],
+                    name: o["label"],
+                    kind: "allow_once",
+                })),
+            },
+        );
         if (response === undefined) return;
         const { outcome } = response;
         await answer(
@@ -204,6 +233,9 @@ export function kapFrameRouter(
         route(frame) {
             const owner = frame.session_id ?? (frame["session"] as Json | undefined)?.["id"];
             if (owner !== sessionId) return;
+            // A sub-agent's output is not the main agent's; only its approvals must still be asked.
+            const agent = frame["agent_id"];
+            if (agent !== undefined && agent !== "main" && frame.type !== "interaction") return;
             const f = frame as Json;
             switch (frame.type) {
                 case "item.started":

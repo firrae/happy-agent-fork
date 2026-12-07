@@ -186,8 +186,9 @@ describe("kapFrameRouter", () => {
         });
         router.route(approval());
         router.route({ ...approval(), status: "ended", outcome: "approved" });
+        await router.flush(); // settles while the client's dialog is still open
         release();
-        await router.flush();
+        await Promise.resolve();
         expect(answers).toEqual([]);
     });
 
@@ -286,6 +287,45 @@ describe("kapFrameRouter", () => {
         await router.flush();
         expect(updates).toEqual([]);
         expect(client.requestPermission).not.toHaveBeenCalled();
+    });
+
+    it("ignores sub-agent output but still asks for its approvals", async () => {
+        const { router, updates, permissions } = setup("s1");
+        router.route({
+            type: "context",
+            session_id: "s1",
+            agent_id: "sub1",
+            context_tokens: 1,
+            max_context_tokens: 2,
+        });
+        router.route({
+            type: "notice",
+            session_id: "s1",
+            agent_id: "sub1",
+            level: "error",
+            title: "x",
+        });
+        router.route({ ...approval(), agent_id: "sub1" });
+        await router.flush();
+        expect(updates).toEqual([]);
+        expect(permissions).toHaveLength(1);
+    });
+
+    it("dismisses a question with no options without asking", async () => {
+        const run = setup("s1");
+        run.router.route(question([{ id: "q_0", question: "?", options: [] }]));
+        await run.router.flush();
+        expect(run.client.requestPermission).not.toHaveBeenCalled();
+        expect(run.answers).toEqual([["question_1", { kind: "question", dismissed: true }]]);
+    });
+
+    it("answers cancelled when the client fails, and still rejects flush", async () => {
+        const run = setup("s1", async () => {
+            throw new Error("dialog crashed");
+        });
+        run.router.route(approval());
+        await expect(run.router.flush()).rejects.toThrow("dialog crashed");
+        expect(run.answers).toEqual([["approval_1", { kind: "approval", decision: "cancelled" }]]);
     });
 
     it("rejects flush when an update or an answer fails", async () => {
