@@ -22,6 +22,8 @@ import {
 
 /** Spike rule 2: a continuation turn opens within milliseconds of the turn a steer closed. */
 const SETTLE_MS = 50;
+/** How long an accepted steer whose continuation turn has not started yet holds the prompt open. */
+const UNLANDED_MS = 2_000;
 const STOP_WAIT_MS = 2_000;
 /** Subscribing answers with a snapshot ending in `turns`; this only bounds a server that never sends it. */
 const SNAPSHOT_TIMEOUT_MS = 10_000;
@@ -150,11 +152,17 @@ class KimiCodeServer implements AcpAgentConnection {
     async resumeSession(params: acp.ResumeSessionRequest): Promise<acp.ResumeSessionResponse> {
         const runtime = await this.#runtimeFor(params.mcpServers ?? []);
         // A profile write takes the session's lock before anything subscribes (first touch claims
-        // it), so a session open in another Kimi Code window fails here and is never touched.
-        await kap(runtime, "POST", `/api/v1/sessions/${params.sessionId}/profile`, {
-            agent_config: MODES.default,
-        });
+        // it), so a session open in another Kimi Code window fails here and is never touched. KAP
+        // has no read of agent_config, but an empty one changes nothing (every field is optional)
+        // and the reply carries the agent's current settings, so the user's mode stays as it was.
+        const claimed = await kap<{ agent?: Json }>(
+            runtime,
+            "POST",
+            `/api/v1/sessions/${params.sessionId}/profile`,
+            { agent_config: {} },
+        );
         const session = await this.#open(runtime, params.sessionId);
+        if (claimed?.agent !== undefined) applyAgentState(session, claimed.agent);
         return { configOptions: this.#options(session) };
     }
 
@@ -174,6 +182,14 @@ class KimiCodeServer implements AcpAgentConnection {
         if (params.configId === "model") {
             await profile({ model: value });
             session.model = value;
+            // Ruling 2 again: an effort the new model lacks falls back to its default.
+            const model = modelOf(session);
+            if (
+                session.thinking !== undefined &&
+                model?.efforts.includes(session.thinking) !== true
+            ) {
+                session.thinking = model?.defaultEffort;
+            }
         } else if (params.configId === "thinking") {
             // An effort the current model does not support is dropped, not sent.
             if (modelOf(session)?.efforts.includes(value) === true) {
@@ -246,30 +262,18 @@ class KimiCodeServer implements AcpAgentConnection {
                 })
                 .catch(() => undefined);
         }
-        const send = async (): Promise<void> => {
-            try {
-                await kap(session.runtime, "POST", `${path}/steer`, {
-                    prompt_id: steerId,
-                    content,
-                });
-            } catch {
+        // KAP has no "no turn to steer into" error: with no turn running, /steer queues the
+        // message and starts a turn, which the unlanded id claims. Any failure is a real one, and
+        // steer already said true, so the prompt fails with it rather than losing the message.
+        void kap(session.runtime, "POST", `${path}/steer`, { prompt_id: steerId, content })
+            .catch((error: unknown) => {
                 prompt.unlanded.delete(steerId);
-                if (session.prompt !== prompt) return;
-                // The turn ended before the steer could land; the message becomes a prompt that
-                // this ACP prompt still waits for, so it is not lost.
-                const fallbackId = `${steerId}-prompt`;
-                prompt.ids.add(fallbackId);
-                prompt.unlanded.add(fallbackId);
-                await kap(session.runtime, "POST", `${path}/prompts`, {
-                    prompt_id: fallbackId,
-                    content,
-                }).catch(() => prompt.unlanded.delete(fallbackId));
-            }
-        };
-        void send().finally(() => {
-            prompt.inflight--;
-            this.#schedule(session, prompt);
-        });
+                this.#fail(session, prompt, error);
+            })
+            .finally(() => {
+                prompt.inflight--;
+                this.#schedule(session, prompt);
+            });
         return true;
     }
 
@@ -278,6 +282,7 @@ class KimiCodeServer implements AcpAgentConnection {
         if (session?.prompt === undefined) return;
         await kap(session.runtime, "POST", `/api/v1/sessions/${session.id}:cancel`, {
             agent_id: "main",
+            include_background: true,
         }).catch(() => undefined);
         const prompt = session.prompt;
         if (prompt === undefined) return;
@@ -438,6 +443,18 @@ class KimiCodeServer implements AcpAgentConnection {
             snapshots: 0,
             snapshotSeen,
         };
+        // One connection serves one session at a time: AcpSession replaces it on a cwd change, so
+        // the old one is let go instead of staying subscribed until the connection ends.
+        for (const old of this.#sessions.values()) {
+            if (old.id === id) continue;
+            this.#sessions.delete(old.id);
+            if (old.prompt !== undefined) {
+                this.#fail(old, old.prompt, new Error("The Kimi Code session was replaced."));
+            }
+            void old.runtime.server.socket
+                .command("unsubscribe", { session_id: old.id })
+                .catch(() => undefined);
+        }
         this.#sessions.set(id, session);
         try {
             await runtime.server.socket.command("subscribe", { session_id: id });
@@ -470,12 +487,7 @@ class KimiCodeServer implements AcpAgentConnection {
         const prompt = session.prompt;
         switch (frame.type) {
             case "agent":
-                if (typeof f["model"] === "string") session.model = f["model"];
-                if (typeof f["thinking"] === "string") session.thinking = f["thinking"];
-                if (f["plan_mode"] === true) session.mode = "plan";
-                else if (f["permission_mode"] === "manual") session.mode = "default";
-                else if (isMode(String(f["permission_mode"]))) session.mode = f["permission_mode"];
-                return;
+                return applyAgentState(session, f);
             case "task":
                 if (f["kind"] !== "shell") return;
                 if (f["status"] === "running" && f["detached"] !== true)
@@ -528,7 +540,9 @@ class KimiCodeServer implements AcpAgentConnection {
         clearTimeout(prompt.timer);
         if (session.prompt !== prompt) return;
         if (prompt.ended === 0 || prompt.running.size > 0 || prompt.inflight > 0) return;
-        prompt.timer = setTimeout(() => void this.#finish(session, prompt), SETTLE_MS);
+        // A steer Kimi accepted whose turn has not shown yet holds the prompt, but only so long.
+        const wait = prompt.unlanded.size > 0 ? UNLANDED_MS : SETTLE_MS;
+        prompt.timer = setTimeout(() => void this.#finish(session, prompt), wait);
     }
 
     async #finish(session: Session, prompt: Prompt): Promise<void> {
@@ -550,13 +564,19 @@ class KimiCodeServer implements AcpAgentConnection {
         });
     }
 
-    /** The socket was reopened mid-prompt, so turn frames may be lost: fail instead of hanging. */
-    #lost(session: Session, prompt: Prompt): void {
+    #fail(session: Session, prompt: Prompt, error: unknown): void {
+        if (session.prompt !== prompt) return;
         session.prompt = undefined;
         clearTimeout(prompt.timer);
-        prompt.reject(new Error("The connection to Kimi Code dropped mid-turn."));
+        prompt.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+
+    /** The socket was reopened mid-prompt, so turn frames may be lost: fail instead of hanging. */
+    #lost(session: Session, prompt: Prompt): void {
+        this.#fail(session, prompt, new Error("The connection to Kimi Code dropped mid-turn."));
         void kap(session.runtime, "POST", `/api/v1/sessions/${session.id}:cancel`, {
             agent_id: "main",
+            include_background: true,
         }).catch(() => undefined);
     }
 
@@ -598,6 +618,15 @@ class KimiCodeServer implements AcpAgentConnection {
             },
         ] as acp.SessionConfigOption[];
     }
+}
+
+/** A session's settings from an `agent` frame or the agent state a profile write returns. */
+function applyAgentState(session: Session, agent: Json): void {
+    if (typeof agent["model"] === "string") session.model = agent["model"];
+    if (typeof agent["thinking"] === "string") session.thinking = agent["thinking"];
+    if (agent["plan_mode"] === true) session.mode = "plan";
+    else if (agent["permission_mode"] === "manual") session.mode = "default";
+    else if (isMode(String(agent["permission_mode"]))) session.mode = agent["permission_mode"];
 }
 
 function modelOf(session: Session): KimiModel | undefined {

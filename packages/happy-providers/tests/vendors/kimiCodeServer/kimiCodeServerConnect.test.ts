@@ -380,6 +380,91 @@ describe("kimiCodeServerConnect", () => {
         expect(Date.now() - steered).toBeGreaterThanOrEqual(280);
     });
 
+    it("holds the prompt for an accepted steer whose turn starts after the settle window", async () => {
+        const h = await connect(
+            script({
+                [`POST ${SESSIONS}/prompts`]: {
+                    frames: [turnStarted("t1"), opener("t1"), MARKER],
+                },
+                // /steer answers at once and the turn ends; the steer's own turn opens 150 ms later.
+                [`POST ${SESSIONS}/steer`]: {
+                    frames: [
+                        turnEnded("t1", "completed", usage(1, 1)),
+                        { after_ms: 150, frame: turnStarted("t2") },
+                        { after_ms: 150, frame: opener("t2") },
+                        { after_ms: 200, frame: turnEnded("t2", "completed", usage(10, 20)) },
+                    ],
+                },
+            }),
+        );
+        const sessionId = await open(h);
+        const prompt = h.conn.prompt({ sessionId, prompt: say("work") });
+        await marked(h);
+        expect(await h.conn.steer({ sessionId, prompt: say("more") })).toBe(true);
+        expect((await prompt).usage).toMatchObject({ inputTokens: 11, outputTokens: 21 });
+    });
+
+    it("fails the open prompt when /steer fails, instead of losing the message", async () => {
+        const h = await connect(
+            script({
+                [`POST ${SESSIONS}/prompts`]: { frames: [turnStarted("t1"), opener("t1"), MARKER] },
+                [`POST ${SESSIONS}/steer`]: {
+                    reply: { code: 40001, data: null, message: "content: bad steer" },
+                },
+            }),
+        );
+        const sessionId = await open(h);
+        const prompt = h.conn.prompt({ sessionId, prompt: say("work") });
+        await marked(h);
+        expect(await h.conn.steer({ sessionId, prompt: say("more") })).toBe(true);
+        await expect(prompt).rejects.toThrow(/bad steer/);
+        // Nothing was resent as a new prompt.
+        expect(rests(h, `${SESSIONS}/prompts`)).toHaveLength(1);
+    });
+
+    it("resumes without changing the session's own settings", async () => {
+        const h = await connect(
+            script(
+                {},
+                {
+                    [`POST ${SESSIONS}/profile`]: ok({
+                        session: { id: S },
+                        agent: {
+                            model: "kimi-code/k3",
+                            permission_mode: "manual",
+                            plan_mode: true,
+                        },
+                    }),
+                },
+            ),
+        );
+        const { configOptions } = await h.conn.resumeSession({
+            sessionId: S,
+            cwd: tmpdir(),
+            mcpServers: [],
+        });
+        // An empty agent_config claims the lock and changes nothing; plan mode stays on.
+        expect(rests(h, `${SESSIONS}/profile`).map((e) => e.body)).toEqual([{ agent_config: {} }]);
+        expect(configOptions?.find((o) => o.id === "mode")?.currentValue).toBe("plan");
+        expect(commands(h, "subscribe")).toMatchObject([{ session_id: S }]);
+    });
+
+    it("lets go of the previous session when another one opens", async () => {
+        const h = await connect(
+            script({
+                "POST /api/v1/sessions": [{ reply: ok({ id: S }) }, { reply: ok({ id: "s2" }) }],
+            }),
+        );
+        await open(h);
+        expect(await open(h)).toBe("s2");
+        await vi.waitFor(() =>
+            expect(commands(h, "unsubscribe")).toMatchObject([{ session_id: S }]),
+        );
+        await expect(h.conn.prompt({ sessionId: S, prompt: say("old") })).rejects.toThrow(
+            /No Kimi Code session/,
+        );
+    });
+
     it("returns false from steer when no turn is running", async () => {
         const h = await connect(script());
         const sessionId = await open(h);
@@ -413,10 +498,13 @@ describe("kimiCodeServerConnect", () => {
         const set = (configId: string, value: string) =>
             h.conn.setSessionConfigOption({ sessionId, configId, value });
         await set("mode", "plan");
-        await set("model", "kimi-code/kimi-for-coding-highspeed");
+        const highspeed = await set("model", "kimi-code/kimi-for-coding-highspeed");
+        // The session's "high" does not carry over to a model without efforts.
+        expect(highspeed.configOptions[1]!.currentValue).toBe("");
         // Highspeed takes no effort, so this one is dropped.
         await set("thinking", "high");
-        await set("model", "kimi-code/k3");
+        const k3 = await set("model", "kimi-code/k3");
+        expect(k3.configOptions[1]!.currentValue).toBe("high");
         const { configOptions } = await set("thinking", "max");
         expect(rests(h, `${SESSIONS}/profile`).map((e) => e.body)).toEqual([
             { agent_config: { permission_mode: "manual", plan_mode: true } },
@@ -445,7 +533,10 @@ describe("kimiCodeServerConnect", () => {
         await marked(h);
         await h.conn.cancel({ sessionId });
         expect(await prompt).toEqual({ stopReason: "cancelled" });
-        expect(rests(h, `${SESSIONS}:cancel`)).toHaveLength(1);
+        // Background tasks too: a steer may have backgrounded the command, which would wake Kimi later.
+        expect(rests(h, `${SESSIONS}:cancel`).map((e) => e.body)).toEqual([
+            { agent_id: "main", include_background: true },
+        ]);
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(await h.conn.prompt({ sessionId, prompt: say("next") })).toMatchObject({
             stopReason: "end_turn",
@@ -519,7 +610,11 @@ describe("kimiCodeServerConnect", () => {
         );
         const sessionId = await open(h);
         await expect(h.conn.prompt({ sessionId, prompt: say("work") })).rejects.toThrow(/dropped/);
-        await vi.waitFor(() => expect(rests(h, `${SESSIONS}:cancel`)).toHaveLength(1));
+        await vi.waitFor(() =>
+            expect(rests(h, `${SESSIONS}:cancel`).map((e) => e.body)).toEqual([
+                { agent_id: "main", include_background: true },
+            ]),
+        );
     });
 
     it("restarts kimi web with a rewritten overlay when the MCP servers change", async () => {
