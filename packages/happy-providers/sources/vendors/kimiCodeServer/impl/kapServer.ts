@@ -1,5 +1,7 @@
 import { createInterface } from "node:readline";
 
+import { Type, type Static } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import { WebSocket } from "undici";
 
 import { spawnHidden } from "@/core/hiddenChildProcess.js";
@@ -40,12 +42,22 @@ export interface KapServer {
     terminate(groups?: readonly number[]): void;
 }
 
-interface Ready {
-    origin: string;
-    ws_url: string;
-    token: string;
-    kimi_agent_protocol_version?: string;
-}
+const ReadySchema = Type.Object({
+    origin: Type.String({ minLength: 1 }),
+    ws_url: Type.String({ minLength: 1 }),
+    token: Type.String({ minLength: 1 }),
+    kimi_agent_protocol_version: Type.Optional(Type.String()),
+});
+type Ready = Static<typeof ReadySchema>;
+
+const EnvelopeSchema = Type.Object({
+    code: Type.Number(),
+    data: Type.Optional(Type.Unknown()),
+    message: Type.Optional(Type.String()),
+    msg: Type.Optional(Type.String()),
+});
+
+const FrameSchema = Type.Object({ type: Type.String() });
 
 /** Starts `kimi web --port 0 --json` and connects to it. The token stays inside this closure. */
 export async function startKapServer(
@@ -97,15 +109,27 @@ export async function startKapServer(
                 () => reject(new Error("Kimi Code did not report a server.")),
                 START_TIMEOUT_MS,
             );
-            void exited.then((error) => reject(new Error(`${error.message} ${stderr()}`.trim())));
             const lines = createInterface({ input: child.stdout });
+            void exited.then((error) => {
+                clearTimeout(timer);
+                lines.close();
+                reject(new Error(`${error.message} ${stderr()}`.trim()));
+            });
             lines.once("line", (line) => {
                 clearTimeout(timer);
+                // The line carries the token, so no error below quotes it.
+                let parsed: unknown;
                 try {
-                    resolve(JSON.parse(line) as Ready);
+                    parsed = JSON.parse(line);
                 } catch {
-                    reject(new Error("Kimi Code's first output line was not JSON."));
+                    return reject(new Error("Kimi Code's first output line was not JSON."));
                 }
+                if (!Value.Check(ReadySchema, parsed)) {
+                    return reject(
+                        new Error("Kimi Code's first output line was not a KAP ready line."),
+                    );
+                }
+                resolve(parsed);
             });
         });
     } catch (error) {
@@ -129,16 +153,19 @@ export async function startKapServer(
             signal: AbortSignal.timeout(REST_TIMEOUT_MS),
         });
         const text = await response.text();
-        let envelope: { code?: number; data?: T; message?: string; msg?: string };
+        let parsed: unknown;
         try {
-            envelope = JSON.parse(text) as typeof envelope;
+            parsed = JSON.parse(text);
         } catch {
+            parsed = undefined;
+        }
+        if (!Value.Check(EnvelopeSchema, parsed)) {
             throw new KapError(response.status, `${method} ${path}: HTTP ${response.status}`);
         }
+        const envelope = parsed;
         if (envelope.code !== 0 || !response.ok) {
-            const code = envelope.code ?? response.status;
             throw new KapError(
-                code,
+                envelope.code,
                 redact(
                     `${method} ${path}: ${envelope.message ?? envelope.msg ?? `HTTP ${response.status}`}`,
                 ),
@@ -178,6 +205,8 @@ class Socket implements KapSocket {
     #watchdog: ReturnType<typeof setTimeout> | undefined;
     #nextId = 1;
     #closed: Error | undefined;
+    /** One reopen loop at a time; a drop while it runs is retried by that loop. */
+    #reopening = false;
 
     constructor(
         readonly url: string,
@@ -203,7 +232,10 @@ class Socket implements KapSocket {
         });
         this.#ws = ws;
         this.#arm();
-        ws.addEventListener("message", (event) => this.#receive(String(event.data)));
+        // A socket that is no longer #ws is being dropped; whatever it still delivers is stale.
+        ws.addEventListener("message", (event) => {
+            if (this.#ws === ws) this.#receive(String(event.data));
+        });
         ws.addEventListener("close", () => {
             if (this.#ws === ws) this.#reconnect();
         });
@@ -219,6 +251,10 @@ class Socket implements KapSocket {
 
     command<T>(type: string, fields: Record<string, unknown>): Promise<T> {
         if (this.#closed !== undefined) return Promise.reject(this.#closed);
+        const ws = this.#ws;
+        if (ws === undefined || ws.readyState !== WebSocket.OPEN) {
+            return Promise.reject(new Error("The Kimi Code connection was lost."));
+        }
         const request_id = `r${this.#nextId++}`;
         const response = new Promise<T>((resolve, reject) => {
             this.#pending.set(request_id, { resolve: resolve as (frame: unknown) => void, reject });
@@ -227,7 +263,7 @@ class Socket implements KapSocket {
         const session = typeof fields.session_id === "string" ? fields.session_id : undefined;
         if (type === "subscribe" && session !== undefined) this.#sessions.add(session);
         if (type === "unsubscribe" && session !== undefined) this.#sessions.delete(session);
-        this.#ws!.send(JSON.stringify({ ...fields, type, request_id }));
+        ws.send(JSON.stringify({ ...fields, type, request_id }));
         return response.catch((error: unknown) => {
             if (type === "subscribe" && error instanceof KapError && session !== undefined)
                 this.#sessions.delete(session);
@@ -244,7 +280,9 @@ class Socket implements KapSocket {
         this.#arm();
         let frame: KapFrame;
         try {
-            frame = JSON.parse(raw) as KapFrame;
+            const parsed: unknown = JSON.parse(raw);
+            if (!Value.Check(FrameSchema, parsed)) return;
+            frame = parsed as KapFrame;
         } catch {
             return;
         }
@@ -273,10 +311,19 @@ class Socket implements KapSocket {
         for (const pending of this.#pending.values())
             pending.reject(new Error("The Kimi Code connection was lost."));
         this.#pending.clear();
-        void this.#reopen();
+        if (!this.#reopening) void this.#reopen();
     }
 
     async #reopen(): Promise<void> {
+        this.#reopening = true;
+        try {
+            await this.#reopenLoop();
+        } finally {
+            this.#reopening = false;
+        }
+    }
+
+    async #reopenLoop(): Promise<void> {
         while (this.#closed === undefined) {
             try {
                 await this.connect();

@@ -110,4 +110,32 @@ describe("startKapServer", () => {
         await vi.waitFor(() => expect(server.stderr()).toContain("[redacted]"));
         expect(server.stderr()).not.toContain(TOKEN);
     });
+
+    it("rejects a command sent while the connection is being reopened", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const server = await start({ silent: true });
+        await vi.advanceTimersByTimeAsync(25_000);
+        // The watchdog has dropped the socket; the new one needs real I/O to open.
+        await expect(server.socket.command("echo", { value: 1 })).rejects.toThrow(
+            /connection was lost/,
+        );
+    });
+
+    it("stops reopening the connection once terminated", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const server = await start({ silent: true });
+        await vi.advanceTimersByTimeAsync(25_000);
+        server.terminate();
+        vi.useRealTimers();
+        await server.exited;
+        // Past the retry delay: a loop that outlived terminate would surface as an unhandled error.
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await expect(server.socket.command("echo", { value: 1 })).rejects.toThrow();
+    });
+
+    it("rejects a malformed ready line without quoting the token", async () => {
+        const error = await start({ omit: ["origin"] }).catch((e: unknown) => e);
+        expect(String(error)).toMatch(/not a KAP ready line/);
+        expect(String(error)).not.toContain(TOKEN);
+    });
 });

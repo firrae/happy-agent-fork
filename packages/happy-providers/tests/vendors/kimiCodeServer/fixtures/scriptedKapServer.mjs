@@ -60,13 +60,13 @@ function reply(ws, message) {
 http.listen(0, "127.0.0.1", () => {
     const { port } = http.address();
     if (script.echoToken) process.stderr.write(`token is ${token}\n`);
-    process.stdout.write(
-        `${JSON.stringify({
-            origin: `http://127.0.0.1:${port}`,
-            ws_url: `ws://127.0.0.1:${port}/api/v1/ws`,
-            token,
-            kimi_agent_protocol_version: script.version ?? "1.0.0",
-        })}\n`,
-    );
+    const ready = {
+        origin: `http://127.0.0.1:${port}`,
+        ws_url: `ws://127.0.0.1:${port}/api/v1/ws`,
+        token,
+        kimi_agent_protocol_version: script.version ?? "1.0.0",
+    };
+    for (const key of script.omit ?? []) delete ready[key];
+    process.stdout.write(`${JSON.stringify(ready)}\n`);
 });
 if (script.exitAfterMs !== undefined) setTimeout(() => process.exit(3), script.exitAfterMs);
