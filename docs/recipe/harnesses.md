@@ -28,7 +28,7 @@ message. Stop ends the agent's turn and the commands it was running.
 | `codex_cli`   | Codex, through `codex app-server`  | `codex` providers (default all)  | the pinned Codex, a `codex`, or `npx` |
 | `antigravity` | Antigravity, through `agy acp`     | its own login                    | `agy` 1.5.5 or newer, signed in       |
 | `opencode`    | OpenCode, through `opencode acp`   | its own login                    | `opencode` signed in                  |
-| `kimi_code`   | Kimi Code, through `kimi acp`      | its own login                    | `kimi` signed in                      |
+| `kimi_code`   | Kimi Code, through `kimi web`      | its own login                    | `kimi` signed in                      |
 | any, `acp`    | any ACP agent, from its `command`  | its own login                    | that agent, installed and signed in   |
 
 ## Before editing
@@ -65,8 +65,7 @@ providers = ["claude", "claude_alex_acme"]   # default: every type = "claude" pr
 [harnesses.opencode]                     # shows as "OpenCode"
 
 [harnesses.kimi_code]                    # shows as "Kimi Code"
-# command = "kimi"                       # optional: a kimi of your choice
-# args = ["acp"]                         # required with command: setting command drops the default args
+# command = "kimi"                       # optional: a kimi of your choice (args are ignored)
 
 [harnesses.goose]                        # any ACP agent
 type = "acp"
@@ -97,6 +96,16 @@ the models and efforts the agent offers, and keeps the answer. Model IDs are
 `codex-cli/gpt-6.1-sol`, `opencode/openai/gpt-5.5`, or `acp/goose/<model>` for a generic agent.
 Kimi Code's own values already start with `kimi-code/`, so its IDs are those values, such as
 `kimi-code/k3`.
+
+Kimi Code is driven over KAP: Happy runs `kimi web` and talks to it directly. A steer reaches
+Kimi right away only while a shell command of the main agent is running. Happy moves that command
+to the background. Otherwise the steer waits until the current tool finishes. Under Happy, Kimi
+sees only Happy's tools: the servers in your own `~/.kimi-code/mcp.json` are not loaded. Kimi's
+approvals and
+single-choice questions reach the person, and the session reports live context usage. A
+configured `args` is ignored. To let Kimi load Happy's tools on demand, set
+`KIMI_CODE_EXPERIMENTAL_TOOL_SELECT=1` in its environment and `[mcp]` `default_deferred = true`
+in Kimi's `config.toml`. Both are needed.
 
 The picker lists each account's models from every harness on it: Happy's models and, beside them,
 `Claude Code · Opus` and the rest. Until an agent has answered once, Claude Code, Codex CLI, and

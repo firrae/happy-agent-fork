@@ -560,6 +560,9 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.6(@types/node@24.13.2)(jiti@2.7.0)(tsx@4.23.0)(yaml@2.9.0)
+      ws:
+        specifier: 8.21.1
+        version: 8.21.1
     optionalDependencies:
       '@anthropic-ai/claude-agent-sdk-darwin-arm64':
         specifier: 0.3.321
