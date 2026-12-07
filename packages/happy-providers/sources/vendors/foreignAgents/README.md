@@ -11,7 +11,7 @@ model, effort and permission mode become its own options, and how credentials re
 | `codex-cli`   | `codex app-server` ([`codexAppServer`](../codexAppServer/README.md)) | `mcp_servers` thread config (HTTP)                   |
 | `antigravity` | ACP, `agy acp` (1.5.5 or newer)                                      | ACP `mcpServers` (HTTP)                              |
 | `opencode`    | ACP, `opencode acp`                                                  | ACP `mcpServers` (HTTP)                              |
-| `kimi-code`   | ACP, `kimi acp`                                                      | ACP `mcpServers` (HTTP)                              |
+| `kimi-code`   | KAP, `kimi web`                                                      | ACP `mcpServers` (HTTP)                              |
 | `acp`         | ACP, to the configured `command`                                     | ACP `mcpServers` (HTTP), when the agent accepts them |
 
 Claude Code and Codex have typed APIs, so they use first-party drivers that present themselves
@@ -32,11 +32,18 @@ modes are `plan`, `accept-edits`, and `auto`. It never asks before an MCP call, 
 only small MCP tools as functions: larger ones, `create_agent` among them, are left for its model
 to load from a schema file, which it does not reliably do.
 
-Kimi Code is started as `kimi acp` and signs in with Kimi's own login, so Happy passes it no
-credentials. Its model values are already `kimi-code/<model>`, Happy's prefix, so Happy IDs are those values
-unchanged (`kimi-code/k3`); values without that prefix are not offered. Context windows and thinking efforts (`low`, `high`, `max`) come from a hard-coded catalog, and the
-`kimi-for-coding-highspeed` model takes no `thinking` option. Happy's permission modes map onto its
-`plan`, `default`, `auto` and `yolo` modes.
+Kimi Code is driven over KAP: Happy runs `kimi web --json --port 0` and talks to it directly
+(`vendors/kimiCodeServer/`). A configured `args` is ignored. It signs in with Kimi's own login, so
+Happy passes it no credentials. A steer sent mid-turn reaches Kimi at once and backgrounds a
+running shell command. Kimi's approvals and single-choice questions reach the person, and the
+session reports live context usage. Its model values are already `kimi-code/<model>`, Happy's
+prefix, so Happy IDs are those values unchanged (`kimi-code/k3`); values without that prefix are
+not offered. Context windows, thinking efforts and the default effort come from Kimi's `/models`,
+through each value's meta; a value without meta gets 262,144 and `low`, `high`, `max`. A model with
+no efforts takes no `thinking` option, and the driver drops an effort a model lacks. Happy's
+permission modes map onto its `plan`, `default`, `auto` and `yolo` modes. To let Kimi load Happy's
+tools on demand, set `KIMI_CODE_EXPERIMENTAL_TOOL_SELECT=1` and `[mcp]` `default_deferred = true`
+in Kimi's `config.toml`. Both are needed.
 
 ## Files
 
