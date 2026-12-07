@@ -97,8 +97,11 @@ the models and efforts the agent offers, and keeps the answer. Model IDs are
 Kimi Code's own values already start with `kimi-code/`, so its IDs are those values, such as
 `kimi-code/k3`.
 
-Kimi Code is driven over KAP: Happy runs `kimi web` and talks to it directly. A steer sent
-mid-turn reaches Kimi right away and backgrounds a running shell command. Kimi's approvals and
+Kimi Code is driven over KAP: Happy runs `kimi web` and talks to it directly. A steer reaches
+Kimi right away only while a shell command of the main agent is running. Happy moves that command
+to the background. Otherwise the steer waits until the current tool finishes. Under Happy, Kimi
+sees only Happy's tools: the servers in your own `~/.kimi-code/mcp.json` are not loaded. Kimi's
+approvals and
 single-choice questions reach the person, and the session reports live context usage. A
 configured `args` is ignored. To let Kimi load Happy's tools on demand, set
 `KIMI_CODE_EXPERIMENTAL_TOOL_SELECT=1` in its environment and `[mcp]` `default_deferred = true`

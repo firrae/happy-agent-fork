@@ -34,8 +34,10 @@ to load from a schema file, which it does not reliably do.
 
 Kimi Code is driven over KAP: Happy runs `kimi web --json --port 0` and talks to it directly
 (`vendors/kimiCodeServer/`). A configured `args` is ignored. It signs in with Kimi's own login, so
-Happy passes it no credentials. A steer sent mid-turn reaches Kimi at once and backgrounds a
-running shell command. Kimi's approvals and single-choice questions reach the person, and the
+Happy passes it no credentials. A steer reaches Kimi at once only while a main-agent shell
+command is running: Happy moves that command to the background. Otherwise the steer waits until
+the current tool finishes. Kimi loads only Happy's MCP bridge, not the servers in the user's own
+`~/.kimi-code/mcp.json`. Kimi's approvals and single-choice questions reach the person, and the
 session reports live context usage. Its model values are already `kimi-code/<model>`, Happy's
 prefix, so Happy IDs are those values unchanged (`kimi-code/k3`); values without that prefix are
 not offered. Context windows, thinking efforts and the default effort come from Kimi's `/models`,
