@@ -4,11 +4,13 @@
 // the sockets received: { pongs, subscribes: [[connection, session_id]] }.
 //
 // `on` scripts a reaction per request, keyed "<METHOD> <path>" (REST) or "ws <type>" (WebSocket):
-// { reply?, delay_ms?, frames?: [frame | {after_ms, frame}], drop?, exit_ms? }, or a list of them
-// used in turn per call. "$prompt_id" anywhere in it becomes the request's prompt_id. Frames go to
-// every socket; `drop` then closes the sockets, `exit_ms` exits the process. `agent` is sent as an
-// `agent` frame on subscribe. KAP_LOG, when set, gets one JSON line per start, request and command
-// (bodies only, never headers).
+// { reply?, delay_ms?, frames?: [frame | {after_ms, frame}], drop?, exit_ms?, hangup? }, or a list
+// of them used in turn per call. "$prompt_id" anywhere in it becomes the request's prompt_id, and
+// "$last_prompt_id" the last one /prompts received. Frames go to every socket; `drop` then closes
+// the sockets, `exit_ms` exits the process, `hangup` destroys the HTTP request instead of
+// answering. `agent` is sent as an `agent` frame on subscribe. `noReconnect` refuses every
+// WebSocket after the first; `slowExitMs` delays exiting on SIGTERM. KAP_LOG, when set, gets one
+// JSON line per start, request, command and exit (bodies only, never headers).
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -18,6 +20,7 @@ const script = JSON.parse(process.env.KAP_SCRIPT ?? "{}");
 const token = process.env.KAP_TOKEN ?? "tok";
 const log = { pongs: 0, subscribes: [] };
 const calls = new Map();
+let lastPromptId = null;
 const sockets = new Set();
 let connections = 0;
 
@@ -45,7 +48,9 @@ function reaction(key, body) {
     calls.set(key, n + 1);
     const chosen = Array.isArray(entry) ? entry[Math.min(n, entry.length - 1)] : entry;
     return JSON.parse(
-        JSON.stringify(chosen).replaceAll('"$prompt_id"', JSON.stringify(body?.prompt_id ?? null)),
+        JSON.stringify(chosen)
+            .replaceAll('"$prompt_id"', JSON.stringify(body?.prompt_id ?? null))
+            .replaceAll('"$last_prompt_id"', JSON.stringify(lastPromptId)),
     );
 }
 
@@ -74,9 +79,11 @@ const http = createServer((req, res) => {
     req.on("end", () => {
         const body = raw === "" ? undefined : JSON.parse(raw);
         record({ kind: "rest", method: req.method, url: req.url, body });
+        if (req.url.endsWith("/prompts")) lastPromptId = body?.prompt_id ?? null;
         const r = reaction(key, body);
         if (r !== undefined) {
             react(r);
+            if (r.hangup) return void setTimeout(() => req.socket.destroy(), r.delay_ms ?? 0);
             const reply = r.reply ?? { code: 0, data: {}, message: "" };
             return void setTimeout(() => send(200, reply), r.delay_ms ?? 0);
         }
@@ -86,6 +93,10 @@ const http = createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 http.on("upgrade", (req, socket, head) => {
     if (req.url !== "/api/v1/ws" || req.headers.authorization !== `Bearer ${token}`) {
+        socket.destroy();
+        return;
+    }
+    if (script.noReconnect && connections > 0) {
         socket.destroy();
         return;
     }
@@ -143,5 +154,11 @@ http.listen(0, "127.0.0.1", () => {
     };
     for (const key of script.omit ?? []) delete ready[key];
     process.stdout.write(`${JSON.stringify(ready)}\n`);
+});
+process.on("SIGTERM", () => {
+    setTimeout(() => {
+        record({ kind: "exit" });
+        process.exit(0);
+    }, script.slowExitMs ?? 0);
 });
 if (script.exitAfterMs !== undefined) setTimeout(() => process.exit(3), script.exitAfterMs);

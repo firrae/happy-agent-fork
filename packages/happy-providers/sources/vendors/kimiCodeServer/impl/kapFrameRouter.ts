@@ -28,13 +28,14 @@ const TOOL_KINDS: Record<string, acp.ToolKind> = {
  * It holds no prompt state: every frame of the session is routed whether or not a prompt is
  * open, because Kimi starts turns of its own. Turn, task, agent and user_message frames belong
  * to the driver and are ignored here. `flush` waits for everything issued so far and rejects
- * with the first failure of a session update or an answer, so none is lost silently.
+ * with the first failure of a session update or an answer, so none is lost silently. `reset`
+ * forgets earlier failures, so one from an idle or autonomous turn does not fail the next prompt.
  */
 export function kapFrameRouter(
     sessionId: string,
     client: acp.Client,
     answer: (interactionId: string, body: unknown) => Promise<void>,
-): { route(frame: KapFrame): void; flush(): Promise<void> } {
+): { route(frame: KapFrame): void; flush(): Promise<void>; reset(): void } {
     const itemTypes = new Map<string, string>();
     /** Permission requests still open, by interaction id; calling it settles one answered in Kimi's UI. */
     const open = new Map<string, () => void>();
@@ -280,6 +281,9 @@ export function kapFrameRouter(
                 default:
                     return;
             }
+        },
+        reset() {
+            errors.length = 0;
         },
         async flush() {
             while (inflight.size > 0) await Promise.allSettled(inflight);

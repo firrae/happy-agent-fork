@@ -58,6 +58,14 @@ const opener = (turn: string): Json => ({
     turn_id: turn,
     item: { type: "user_message", item_id: "$prompt_id", prompt_ids: ["$prompt_id"] },
 });
+/** A user message carrying `id` (a literal, or "$prompt_id" / "$last_prompt_id") in `turn`. */
+const message = (turn: string, id: string): Json => ({
+    type: "item.ended",
+    session_id: S,
+    agent_id: "main",
+    turn_id: turn,
+    item: { type: "user_message", item_id: id, prompt_ids: [id] },
+});
 const turnEnded = (turn: string, outcome = "completed", extra: Json = {}): Json => ({
     type: "turn.ended",
     session_id: S,
@@ -465,6 +473,72 @@ describe("kimiCodeServerConnect", () => {
         );
     });
 
+    it("keeps the prompt when a /steer request is lost rather than refused", async () => {
+        const h = await connect(
+            script({
+                [`POST ${SESSIONS}/prompts`]: { frames: [turnStarted("t1"), opener("t1"), MARKER] },
+                // The request dies without a KAP answer; Kimi still finishes the turn.
+                [`POST ${SESSIONS}/steer`]: {
+                    hangup: true,
+                    frames: [{ after_ms: 100, frame: turnEnded("t1", "completed", usage(1, 2)) }],
+                },
+            }),
+        );
+        const sessionId = await open(h);
+        const prompt = h.conn.prompt({ sessionId, prompt: say("work") });
+        await marked(h);
+        expect(await h.conn.steer({ sessionId, prompt: say("more") })).toBe(true);
+        expect(await prompt).toMatchObject({ stopReason: "end_turn", usage: { outputTokens: 2 } });
+    });
+
+    it("does not end a queued prompt when its steer lands in Kimi's own turn", async () => {
+        const h = await connect(
+            script({
+                // Kimi is busy with a turn of its own, so the prompt is queued behind it.
+                [`POST ${SESSIONS}/prompts`]: {
+                    reply: ok({ status: "queued" }),
+                    frames: [turnStarted("tA"), MARKER],
+                },
+                [`POST ${SESSIONS}/steer`]: {
+                    frames: [
+                        message("tA", "$prompt_id"),
+                        turnEnded("tA", "completed", usage(1, 1)),
+                        // The queued prompt runs only now.
+                        { after_ms: 300, frame: turnStarted("tB") },
+                        { after_ms: 300, frame: message("tB", "$last_prompt_id") },
+                        { after_ms: 350, frame: turnEnded("tB", "completed", usage(10, 20)) },
+                    ],
+                },
+            }),
+        );
+        const sessionId = await open(h);
+        const prompt = h.conn.prompt({ sessionId, prompt: say("queued") });
+        await marked(h);
+        const steered = Date.now();
+        expect(await h.conn.steer({ sessionId, prompt: say("also") })).toBe(true);
+        expect((await prompt).usage).toMatchObject({ inputTokens: 11, outputTokens: 21 });
+        expect(Date.now() - steered).toBeGreaterThanOrEqual(330);
+    });
+
+    it("fails a prompt Kimi answers with status failed", async () => {
+        const h = await connect(
+            script({}, { [`POST ${SESSIONS}/prompts`]: ok({ status: "failed" }) }),
+        );
+        const sessionId = await open(h);
+        await expect(h.conn.prompt({ sessionId, prompt: say("x") })).rejects.toThrow(
+            /could not take the prompt/,
+        );
+    });
+
+    it("cancels a turn Kimi started on its own, with no prompt open", async () => {
+        const h = await connect(script());
+        const sessionId = await open(h);
+        await h.conn.cancel({ sessionId });
+        expect(rests(h, `${SESSIONS}:cancel`).map((e) => e.body)).toEqual([
+            { agent_id: "main", include_background: true },
+        ]);
+    });
+
     it("returns false from steer when no turn is running", async () => {
         const h = await connect(script());
         const sessionId = await open(h);
@@ -600,14 +674,16 @@ describe("kimiCodeServerConnect", () => {
     });
 
     it("fails the open prompt when the WebSocket drops mid-turn", async () => {
-        const h = await connect(
-            script({
+        const h = await connect({
+            ...script({
                 [`POST ${SESSIONS}/prompts`]: {
                     frames: [turnStarted("t1"), opener("t1")],
                     drop: true,
                 },
             }),
-        );
+            // The socket never comes back, so no later snapshot could reveal the drop.
+            noReconnect: true,
+        });
         const sessionId = await open(h);
         await expect(h.conn.prompt({ sessionId, prompt: say("work") })).rejects.toThrow(/dropped/);
         await vi.waitFor(() =>
@@ -618,7 +694,8 @@ describe("kimiCodeServerConnect", () => {
     });
 
     it("restarts kimi web with a rewritten overlay when the MCP servers change", async () => {
-        const h = await connect(script());
+        // The old process takes 300 ms to exit; the new one must not start before it is gone.
+        const h = await connect({ ...script(), slowExitMs: 300 });
         await open(h, [bridge("happy-a")]);
         await open(h, [bridge("happy-b")]);
         await open(h, [bridge("happy-b")]);
@@ -627,6 +704,11 @@ describe("kimiCodeServerConnect", () => {
         expect(first).toMatchObject({ mcp: ["happy-a"] });
         expect(second).toMatchObject({ mcp: ["happy-b"], noUpdate: "1" });
         expect(second!.pid).not.toBe(first!.pid);
+        const order = h.events().map((e) => `${e.kind}:${e.pid}`);
+        expect(order.indexOf(`exit:${first!.pid}`)).toBeGreaterThan(-1);
+        expect(order.indexOf(`exit:${first!.pid}`)).toBeLessThan(
+            order.indexOf(`start:${second!.pid}`),
+        );
         await vi.waitFor(() => expect(existsSync(first!.home)).toBe(false));
         expect(existsSync(second!.home)).toBe(true);
     });

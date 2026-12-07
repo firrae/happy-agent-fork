@@ -347,4 +347,21 @@ describe("kapFrameRouter", () => {
         await expect(run.router.flush()).rejects.toThrow("answer down");
         await expect(run.router.flush()).resolves.toBeUndefined();
     });
+
+    it("forgets a failure from before reset, so it cannot fail the next prompt", async () => {
+        const idle = setup("s1");
+        (idle.client.sessionUpdate as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+            new Error("update down"),
+        );
+        idle.router.route({
+            type: "context",
+            session_id: "s1",
+            context_tokens: 1,
+            max_context_tokens: 2,
+        });
+        await vi.waitFor(() => expect(idle.client.sessionUpdate).toHaveBeenCalled());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        idle.router.reset();
+        await expect(idle.router.flush()).resolves.toBeUndefined();
+    });
 });

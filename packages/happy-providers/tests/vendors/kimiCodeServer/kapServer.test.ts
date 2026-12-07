@@ -133,6 +133,18 @@ describe("startKapServer", () => {
         await expect(server.socket.command("echo", { value: 1 })).rejects.toThrow();
     });
 
+    it("takes a per-call timeout, and none at all when it is null", async () => {
+        const server = await start({
+            on: { "GET /api/v1/slow": { delay_ms: 300, reply: { code: 0, data: 1, message: "" } } },
+        });
+        const timedOut = await server
+            .rest("GET", "/api/v1/slow", undefined, 50)
+            .catch((e: unknown) => e);
+        expect(timedOut).toBeInstanceOf(Error);
+        expect(timedOut).not.toBeInstanceOf(KapError);
+        expect(await server.rest("GET", "/api/v1/slow", undefined, null)).toBe(1);
+    });
+
     it("rejects a malformed ready line without quoting the token", async () => {
         const error = await start({ omit: ["origin"] }).catch((e: unknown) => e);
         expect(String(error)).toMatch(/not a KAP ready line/);

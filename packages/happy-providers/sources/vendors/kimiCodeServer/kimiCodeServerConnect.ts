@@ -61,14 +61,18 @@ interface Runtime {
 
 /** The open ACP prompt of a session; it may span several KAP turns when steered. */
 interface Prompt {
-    /** The prompt_ids whose turns count toward this prompt: its own, its steers', their fallbacks. */
+    /** This prompt's own prompt_id. */
+    readonly id: string;
+    /** Set once a user message carries `id`: until then Kimi has queued it, and it cannot end. */
+    landed: boolean;
+    /** The prompt_ids whose turns count toward this prompt: its own and its steers'. */
     readonly ids: Set<string>;
     /** Steers sent whose user message has not been seen yet; a turn starting meanwhile is theirs. */
     readonly unlanded: Set<string>;
     /** Owned turns still running. */
     readonly running: Set<string>;
     ended: number;
-    /** Steer (or fallback prompt) POSTs not answered yet; the prompt cannot end while any is out. */
+    /** Steer POSTs not answered yet; the prompt cannot end while any is out. */
     inflight: number;
     outcome: string | undefined;
     error: string | undefined;
@@ -88,8 +92,7 @@ interface Session {
     prompt: Prompt | undefined;
     /** The latest running shell task of the main agent, backgrounded when a steer arrives. */
     task: string | undefined;
-    /** `turns` snapshots seen: the first answers the subscribe, a later one a resubscribe. */
-    snapshots: number;
+    /** Resolves the wait for the `turns` snapshot that answers the subscribe. */
     snapshotSeen(): void;
 }
 
@@ -210,6 +213,8 @@ class KimiCodeServer implements AcpAgentConnection {
         let prompt!: Prompt;
         const done = new Promise<acp.PromptResponse>((resolve, reject) => {
             prompt = {
+                id: promptId,
+                landed: false,
                 ids: new Set([promptId]),
                 unlanded: new Set(),
                 running: new Set(),
@@ -225,11 +230,16 @@ class KimiCodeServer implements AcpAgentConnection {
         });
         done.catch(() => undefined);
         session.prompt = prompt;
+        // A failed update from an idle or autonomous turn belongs to no prompt.
+        session.router.reset();
         try {
-            await kap(session.runtime, "POST", `/api/v1/sessions/${session.id}/prompts`, {
-                prompt_id: promptId,
-                content: kapContent(params.prompt),
-            });
+            const submitted = await kap<Json>(
+                session.runtime,
+                "POST",
+                `/api/v1/sessions/${session.id}/prompts`,
+                { prompt_id: promptId, content: kapContent(params.prompt) },
+            );
+            refused(submitted, "prompt");
         } catch (error) {
             if (session.prompt === prompt) session.prompt = undefined;
             throw error;
@@ -263,12 +273,21 @@ class KimiCodeServer implements AcpAgentConnection {
                 .catch(() => undefined);
         }
         // KAP has no "no turn to steer into" error: with no turn running, /steer queues the
-        // message and starts a turn, which the unlanded id claims. Any failure is a real one, and
-        // steer already said true, so the prompt fails with it rather than losing the message.
-        void kap(session.runtime, "POST", `${path}/steer`, { prompt_id: steerId, content })
+        // message and starts a turn, which the unlanded id claims. /steer blocks until the next
+        // safe point (a sub-agent, a long tool, an approval), so it gets no timeout. A refusal
+        // from Kimi fails the prompt, as steer already said true; a lost request (Kimi may still
+        // deliver it) leaves the outcome to the turn frames, and a dead Kimi fails the prompt anyway.
+        void kap<Json>(
+            session.runtime,
+            "POST",
+            `${path}/steer`,
+            { prompt_id: steerId, content },
+            null,
+        )
+            .then((reply) => refused(reply, "steer"))
             .catch((error: unknown) => {
                 prompt.unlanded.delete(steerId);
-                this.#fail(session, prompt, error);
+                if (error instanceof KapError) this.#fail(session, prompt, error);
             })
             .finally(() => {
                 prompt.inflight--;
@@ -279,7 +298,8 @@ class KimiCodeServer implements AcpAgentConnection {
 
     async cancel(params: acp.CancelNotification): Promise<void> {
         const session = this.#sessions.get(params.sessionId);
-        if (session?.prompt === undefined) return;
+        // Posted even with no prompt open, so Stop also ends a turn Kimi started on its own.
+        if (session === undefined) return;
         await kap(session.runtime, "POST", `/api/v1/sessions/${session.id}:cancel`, {
             agent_id: "main",
             include_background: true,
@@ -311,7 +331,12 @@ class KimiCodeServer implements AcpAgentConnection {
             this.#runtimeKey = key;
             const starting = (async () => {
                 const old = await previous?.catch(() => undefined);
-                if (old !== undefined) await this.#stop(old, false).catch(() => undefined);
+                if (old !== undefined) {
+                    await this.#stop(old, false).catch(() => undefined);
+                    // Kimi frees a session lock only once its holder is dead, so a resume on the
+                    // new process must not race the old one. The tree is SIGKILLed after 3 s.
+                    await old.server.exited;
+                }
                 return await this.#start(servers);
             })();
             this.#runtime = starting;
@@ -366,6 +391,14 @@ class KimiCodeServer implements AcpAgentConnection {
         server.socket.onFrame((frame) => {
             for (const session of this.#sessions.values()) {
                 if (session.runtime === runtime) this.#frame(session, frame);
+            }
+        });
+        // Frames are missed while the socket is down, and it may never come back.
+        server.socket.onDropped(() => {
+            for (const session of this.#sessions.values()) {
+                if (session.runtime === runtime && session.prompt !== undefined) {
+                    this.#lost(session, session.prompt);
+                }
             }
         });
         this.current = runtime;
@@ -440,7 +473,6 @@ class KimiCodeServer implements AcpAgentConnection {
             mode: "default",
             prompt: undefined,
             task: undefined,
-            snapshots: 0,
             snapshotSeen,
         };
         // One connection serves one session at a time: AcpSession replaces it on a cwd change, so
@@ -496,9 +528,7 @@ class KimiCodeServer implements AcpAgentConnection {
                 return;
             case "turns":
             case "turns.failed":
-                if (++session.snapshots === 1) session.snapshotSeen();
-                else if (prompt !== undefined) this.#lost(session, prompt);
-                return;
+                return session.snapshotSeen();
             case "item.started":
             case "item.ended": {
                 const item = f["item"] as Json | undefined;
@@ -506,6 +536,7 @@ class KimiCodeServer implements AcpAgentConnection {
                 const ids = (item["prompt_ids"] ?? []) as string[];
                 if (!ids.some((id) => prompt.ids.has(id))) return;
                 for (const id of ids) prompt.unlanded.delete(id);
+                if (ids.includes(prompt.id)) prompt.landed = true;
                 // The turn this message opens is the prompt's, even if it started unclaimed.
                 if (typeof f["turn_id"] === "string") prompt.running.add(f["turn_id"]);
                 return this.#schedule(session, prompt);
@@ -533,12 +564,13 @@ class KimiCodeServer implements AcpAgentConnection {
     }
 
     /**
-     * Ends the prompt once an owned turn ended, none is running, no steer POST is out, and no
-     * continuation turn opened within the settle window.
+     * Ends the prompt once its own message was seen, an owned turn ended, none is running, no
+     * steer POST is out, and no continuation turn opened within the settle window. A steer that
+     * landed in a turn Kimi started itself cannot end a prompt Kimi still holds queued.
      */
     #schedule(session: Session, prompt: Prompt): void {
         clearTimeout(prompt.timer);
-        if (session.prompt !== prompt) return;
+        if (session.prompt !== prompt || !prompt.landed) return;
         if (prompt.ended === 0 || prompt.running.size > 0 || prompt.inflight > 0) return;
         // A steer Kimi accepted whose turn has not shown yet holds the prompt, but only so long.
         const wait = prompt.unlanded.size > 0 ? UNLANDED_MS : SETTLE_MS;
@@ -571,7 +603,7 @@ class KimiCodeServer implements AcpAgentConnection {
         prompt.reject(error instanceof Error ? error : new Error(String(error)));
     }
 
-    /** The socket was reopened mid-prompt, so turn frames may be lost: fail instead of hanging. */
+    /** The socket dropped mid-prompt, so turn frames may be lost: fail instead of hanging. */
     #lost(session: Session, prompt: Prompt): void {
         this.#fail(session, prompt, new Error("The connection to Kimi Code dropped mid-turn."));
         void kap(session.runtime, "POST", `/api/v1/sessions/${session.id}:cancel`, {
@@ -639,16 +671,25 @@ async function kap<T = unknown>(
     method: "GET" | "POST",
     path: string,
     body?: unknown,
+    timeoutMs?: number | null,
 ): Promise<T> {
     try {
-        return await runtime.server.rest<T>(method, path, body);
+        return await runtime.server.rest<T>(method, path, body, timeoutMs);
     } catch (error) {
         if (error instanceof KapError && error.code === SESSION_LOCKED) {
-            throw new Error(
+            throw new KapError(
+                SESSION_LOCKED,
                 "This Kimi Code session is open in another Kimi Code window. Close it there to continue here.",
             );
         }
         throw error;
+    }
+}
+
+/** A submission Kimi answered with code 0 but status "failed" did not go in. */
+function refused(reply: Json | undefined, what: "prompt" | "steer"): void {
+    if (reply?.["status"] === "failed") {
+        throw new KapError(0, `Kimi Code could not take the ${what}.`);
     }
 }
 

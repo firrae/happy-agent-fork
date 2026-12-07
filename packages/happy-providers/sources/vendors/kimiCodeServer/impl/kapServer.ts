@@ -31,10 +31,18 @@ export interface KapSocket {
     /** Sends one WebSocket command and resolves with its response frame (matched by request_id). */
     command<T>(type: string, fields: Record<string, unknown>): Promise<T>;
     onFrame(listener: (frame: KapFrame) => void): void;
+    /** Called each time the connection is lost (not on terminate); frames may be missed until it is back. */
+    onDropped(listener: () => void): void;
 }
 
 export interface KapServer {
-    rest<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T>;
+    /** `timeoutMs` null waits as long as Kimi takes, for calls such as /steer that block on purpose. */
+    rest<T>(
+        method: "GET" | "POST",
+        path: string,
+        body?: unknown,
+        timeoutMs?: number | null,
+    ): Promise<T>;
     socket: KapSocket;
     exited: Promise<Error>;
     stderr(): string;
@@ -144,13 +152,18 @@ export async function startKapServer(
     }
 
     const headers = { Authorization: `Bearer ${ready.token}` };
-    const rest = async <T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> => {
+    const rest = async <T>(
+        method: "GET" | "POST",
+        path: string,
+        body?: unknown,
+        timeoutMs: number | null = REST_TIMEOUT_MS,
+    ): Promise<T> => {
         const response = await fetch(ready.origin + path, {
             method,
             headers:
                 body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
             ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-            signal: AbortSignal.timeout(REST_TIMEOUT_MS),
+            ...(timeoutMs === null ? {} : { signal: AbortSignal.timeout(timeoutMs) }),
         });
         const text = await response.text();
         let parsed: unknown;
@@ -195,6 +208,7 @@ export async function startKapServer(
 
 class Socket implements KapSocket {
     readonly #listeners: ((frame: KapFrame) => void)[] = [];
+    readonly #dropListeners: (() => void)[] = [];
     readonly #pending = new Map<
         string,
         { resolve(frame: unknown): void; reject(error: Error): void }
@@ -216,6 +230,10 @@ class Socket implements KapSocket {
 
     onFrame(listener: (frame: KapFrame) => void): void {
         this.#listeners.push(listener);
+    }
+
+    onDropped(listener: () => void): void {
+        this.#dropListeners.push(listener);
     }
 
     async connect(): Promise<void> {
@@ -311,6 +329,7 @@ class Socket implements KapSocket {
         for (const pending of this.#pending.values())
             pending.reject(new Error("The Kimi Code connection was lost."));
         this.#pending.clear();
+        for (const listener of this.#dropListeners) listener();
         if (!this.#reopening) void this.#reopen();
     }
 
