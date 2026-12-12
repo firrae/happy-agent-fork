@@ -11228,6 +11228,12 @@ Response — `200`:
   the request succeeded. `error` explains why no reading is available; a failed refresh does not
   discard an older successful reading. A smart provider's entry also carries `pool`, exactly as
   on its `GET /v0/config` entry.
+- `usage.vendor` is `"claude"`, `"codex"`, `"grok"`, or `"kimi"`. A `kimi` reading comes from a
+  Kimi Code account (type `kimi-code`), read from Kimi's own usage endpoint with that account's
+  signed-in credential. It reports `fiveHour`, `weekly`, and `monthly` windows, each with
+  `usedPercent` and `resetsAt`, and leaves a window `null` when Kimi does not report it. Its
+  `planName` and `credits` are `null`, and it carries no `fableWeekly`. `exhausted` is `true` when
+  any reported window is full.
 - `signIn` is the account's sign-in as the daemon last learned it: `"signed_in"`, `"signed_out"`,
   or `"unknown"`. `"signed_out"` follows exactly the rule of the `signin_missing` failure: the
   account has no credential, or the vendor rejected it after the provider's own renewal failed.

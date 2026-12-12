@@ -104,7 +104,7 @@ import {
 import { refreshForeignAgentModels } from "./impl/foreignAgentModels.js";
 import { refreshOpenAICompatibleMetadata } from "./impl/openAICompatibleModels.js";
 import { readAntigravityUsage, type HarnessUsageWindow } from "./impl/harnessUsage.js";
-import { readKimiUsage } from "./impl/kimiUsage.js";
+import { kimiHarnessWindows, readKimiUsage } from "./impl/kimiUsage.js";
 import {
     hasConfiguredProviderUsageSource,
     loadConfiguredProviderUsage,
@@ -1962,6 +1962,8 @@ export class ConfigModule implements AgentModule {
 
     readonly #scripted: ConfigInferenceOverride | ConfigInferenceFactory | undefined;
     readonly #environment: Readonly<NodeJS.ProcessEnv>;
+    /** The Kimi Code accounts whose latest usage read found their sign-in gone. */
+    readonly #kimiSignedOut = new Set<string>();
     readonly #harnessUsage = new Map<
         string,
         {
@@ -3187,20 +3189,34 @@ export class ConfigModule implements AgentModule {
         if (cached !== undefined && Date.now() - cached.at < HARNESS_USAGE_MAX_AGE_MS) {
             return await cached.reading;
         }
-        const route = foreignAgentRoutes(this.configuration).find(
-            (candidate) => candidate.providerId === providerId,
-        );
-        if (route === undefined) return undefined;
+        if (!foreignAgentRoutes(this.configuration).some((r) => r.providerId === providerId)) {
+            return undefined;
+        }
         // The account the agent itself signs in with: the machine's environment and its harness's.
-        const environment = { ...process.env, ...foreignAgentStart(route).env };
+        const environment = { ...process.env, ...this.#harnessEnvironment(providerId) };
         const reading =
             type === "kimi-code"
-                ? readKimiUsage({ environment })
+                ? this.#readKimiHarnessUsage(providerId, environment)
                       .catch(() => undefined)
                       .then(async (read) => read ?? (await cached?.reading))
                 : readAntigravityUsage(environment).catch(() => undefined);
         this.#harnessUsage.set(providerId, { at: Date.now(), reading });
         return await reading;
+    }
+
+    async #readKimiHarnessUsage(
+        providerId: string,
+        environment: NodeJS.ProcessEnv,
+    ): Promise<readonly HarnessUsageWindow[] | undefined> {
+        const read = await readKimiUsage({ environment, providerId });
+        this.#noteKimiSignIn(providerId, read.kind === "signed_out", read.kind === "unavailable");
+        return read.kind === "usage" ? kimiHarnessWindows(read.usage) : undefined;
+    }
+
+    #noteKimiSignIn(providerId: string, signedOut: boolean, unknown = false): void {
+        if (unknown) return;
+        if (signedOut) this.#kimiSignedOut.add(providerId);
+        else this.#kimiSignedOut.delete(providerId);
     }
 
     /** The enabled models a picker offers, which leaves out hidden providers and models. */
@@ -3747,6 +3763,10 @@ export class ConfigModule implements AgentModule {
     ): Promise<"available" | "missing"> {
         const configured = this.configuration.values.providers[providerId];
         if (configured === undefined || configured.type === "smart") return "missing";
+        // Kimi Code has no credential Happy resolves; its own usage read says whether it is gone.
+        if (configured.type === "kimi-code") {
+            return this.#kimiSignedOut.has(providerId) ? "missing" : "available";
+        }
         if (configured.type === "bedrock") {
             return (await this.#hasLocalBedrockCredential(configured)) ? "available" : "missing";
         }
@@ -4163,6 +4183,14 @@ export class ConfigModule implements AgentModule {
         );
     }
 
+    /** What the account's own agent runs with on top of the machine's environment. */
+    #harnessEnvironment(providerId: string): NodeJS.ProcessEnv {
+        const route = foreignAgentRoutes(this.configuration).find(
+            (candidate) => candidate.providerId === providerId,
+        );
+        return route === undefined ? {} : foreignAgentStart(route).env;
+    }
+
     /** Ask one configured account for its complete normalized vendor usage reading. */
     async readProviderUsage(
         ctx: Context,
@@ -4181,7 +4209,12 @@ export class ConfigModule implements AgentModule {
     ): Promise<import("@slopus/happy-providers").ProviderUsage | null> {
         return await loadConfiguredProviderUsage({
             ...(method === undefined ? {} : { method }),
-            environment: { ...process.env, ...this.#environment },
+            environment: {
+                ...process.env,
+                ...this.#environment,
+                ...this.#harnessEnvironment(providerId),
+            },
+            onSignIn: (signedOut) => this.#noteKimiSignIn(providerId, signedOut),
             providerId,
             providers: this.configuration.values.providers,
             ignoreEnabled: true,

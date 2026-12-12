@@ -45,7 +45,12 @@ export type ProviderAccountUsageCredits = Static<typeof providerAccountUsageCred
 /** The complete latest normalized account-usage reading from one vendor. */
 export const providerAccountUsageSchema = Type.Object({
     providerId: Type.String(),
-    vendor: Type.Union([Type.Literal("claude"), Type.Literal("codex"), Type.Literal("grok")]),
+    vendor: Type.Union([
+        Type.Literal("claude"),
+        Type.Literal("codex"),
+        Type.Literal("grok"),
+        Type.Literal("kimi"),
+    ]),
     capturedAt: Type.Number(),
     planName: Nullable(Type.String()),
     exhausted: Type.Boolean(),

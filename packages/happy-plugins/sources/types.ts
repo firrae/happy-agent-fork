@@ -1262,7 +1262,12 @@ export const happyProviderUsageSchema = Type.Object(
         exhausted: Type.Boolean(),
         planName: Type.Union([Type.String(), Type.Null()]),
         providerId: nonEmptyText,
-        vendor: Type.Union([Type.Literal("claude"), Type.Literal("codex"), Type.Literal("grok")]),
+        vendor: Type.Union([
+            Type.Literal("claude"),
+            Type.Literal("codex"),
+            Type.Literal("grok"),
+            Type.Literal("kimi"),
+        ]),
         windows: Type.Object(
             {
                 fiveHour: Type.Union([happyProviderUsageWindowSchema, Type.Null()]),

@@ -63,6 +63,23 @@ describe("provider-account usage protocol", () => {
         expect(Value.Check(providerUsageUpdatedPayloadSchema, withoutRefreshing)).toBe(false);
     });
 
+    it("accepts a Kimi reading with the shared window shape", () => {
+        const kimi = { ...usage, providerId: "kimi_code", vendor: "kimi" as const, planName: null };
+        expect(
+            Value.Check(providerUsageUpdatedPayloadSchema, {
+                ...state,
+                providerId: "kimi_code",
+                usage: kimi,
+            }),
+        ).toBe(true);
+        expect(
+            Value.Check(providerUsageUpdatedPayloadSchema, {
+                ...state,
+                usage: { ...kimi, vendor: "moonshot" },
+            }),
+        ).toBe(false);
+    });
+
     it("carries when an account was last used and how its login stands", () => {
         const login = {
             refreshedAt: 1_755_390_000_000,

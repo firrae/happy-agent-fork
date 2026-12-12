@@ -133,7 +133,9 @@ Claude, Codex, and Grok accounts, and what Antigravity and Kimi Code report for 
 five-hour, weekly, and monthly windows come from the usage endpoint of the base URL in Kimi's own
 `config.toml`, read with Kimi's signed-in credential at most every five minutes. A rejected token is
 re-read from Kimi's credential file, then renewed once, and the read retried once; a failed read
-shows the last good one, or nothing. The app's usage panel does not show it.
+shows the last good one, or nothing. The account also reports to the usage panel and to
+`happy.providers.usage()` as a `kimi` reading with its three windows, read by the daemon's ordinary
+provider-usage poll; a missing credential or a refused renewal marks the account signed out.
 
 There is no per-harness reach setting. To keep a harness out of new agents' choices, disable it
 (`enabled = false`) or narrow its models with `include_models` and `exclude_models`; a provider's

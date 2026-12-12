@@ -10,6 +10,7 @@ import {
 } from "@slopus/happy-providers";
 
 import type { HappyAgentConfigValues } from "../ConfigModule.js";
+import { readKimiUsage } from "./kimiUsage.js";
 import { readClaudeSettingsEnvironment } from "./readClaudeSettingsEnvironment.js";
 
 export interface LoadConfiguredProviderUsageOptions {
@@ -18,6 +19,8 @@ export interface LoadConfiguredProviderUsageOptions {
     readonly providers: HappyAgentConfigValues["providers"];
     readonly ignoreEnabled?: boolean;
     readonly signal?: AbortSignal;
+    /** Told after each Kimi Code read whether its sign-in is gone; only Kimi Code reports it. */
+    readonly onSignIn?: (signedOut: boolean) => void;
     /** How to read an account whose vendor offers more than one way. */
     readonly method?: ProviderUsageReadMethod;
 }
@@ -45,6 +48,8 @@ export function hasConfiguredProviderUsageSource(
 ): boolean {
     const provider = providers[providerId];
     if (provider === undefined) return false;
+    // Kimi Code signs in with Kimi's own login and takes no API key.
+    if (provider.type === "kimi-code") return true;
     if (provider.type !== "codex" && provider.type !== "claude" && provider.type !== "grok") {
         return false;
     }
@@ -135,6 +140,16 @@ export async function loadConfiguredProviderUsage(
             providerId: options.providerId,
             ...providerFetch,
         });
+    }
+
+    if (provider.type === "kimi-code") {
+        const read = await readKimiUsage({
+            environment: env,
+            providerId: options.providerId,
+            ...(options.signal === undefined ? {} : { fetch: until(options.signal) }),
+        });
+        if (read.kind !== "unavailable") options.onSignIn?.(read.kind === "signed_out");
+        return read.kind === "usage" ? read.usage : null;
     }
 
     // Bedrock usage belongs to AWS billing; Bedrock exposes no coding-account quota endpoint.

@@ -1,4 +1,4 @@
-export type ProviderUsageVendor = "claude" | "codex" | "grok";
+export type ProviderUsageVendor = "claude" | "codex" | "grok" | "kimi";
 
 /**
  * One rate-limit or spend window a vendor reports.

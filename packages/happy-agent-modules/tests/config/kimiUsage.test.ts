@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { formatAgentOptionsUsage } from "../../sources/collaboration/impl/agentOptions.js";
-import { readKimiUsage } from "../../sources/config/impl/kimiUsage.js";
+import {
+    kimiHarnessWindows,
+    readKimiUsage,
+    type KimiUsageRead,
+} from "../../sources/config/impl/kimiUsage.js";
 
 const OLD_TOKEN = "old-token-sentinel-111";
 const NEW_TOKEN = "new-token-sentinel-222";
@@ -86,29 +90,65 @@ function fakeKimi(accepts: string, calls: Call[], tokenStatus = 200): typeof fet
     }) as typeof fetch;
 }
 
+const NOW = Date.parse("2026-12-11T20:00:00Z");
+
+function read(home: string, fetchImpl?: typeof fetch): Promise<KimiUsageRead> {
+    return readKimiUsage({
+        environment: { KIMI_CODE_HOME: home },
+        providerId: "kimi_code",
+        now: () => NOW,
+        ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
+    });
+}
+
+const kinds = (calls: readonly Call[]): string[] =>
+    calls.map((call) => call.url.split("/").at(-1) ?? "");
+
+function usageOf(result: KimiUsageRead) {
+    if (result.kind !== "usage") throw new Error(`expected a usage reading, got ${result.kind}`);
+    return result.usage;
+}
+
 describe("readKimiUsage", () => {
-    it("maps the three windows, skipping null and unknown ones", async () => {
+    it("maps the three windows to a Kimi reading, skipping null and unknown ones", async () => {
         const home = await kimiHome();
         const calls: Call[] = [];
-        const windows = await readKimiUsage({
-            environment: { KIMI_CODE_HOME: home },
-            fetch: fakeKimi(OLD_TOKEN, calls),
+        const usage = usageOf(await read(home, fakeKimi(OLD_TOKEN, calls)));
+        expect(usage).toEqual({
+            providerId: "kimi_code",
+            vendor: "kimi",
+            capturedAt: NOW,
+            planName: null,
+            exhausted: true,
+            windows: {
+                fiveHour: {
+                    usedPercent: 12.3,
+                    resetsAt: Date.parse("2026-12-11T22:00:00.123Z"),
+                    startsAt: null,
+                    durationMs: 18_000_000,
+                },
+                weekly: {
+                    usedPercent: 100,
+                    resetsAt: Date.parse("2026-12-14T00:00:00Z"),
+                    startsAt: null,
+                    durationMs: 604_800_000,
+                },
+                monthly: null,
+            },
+            credits: null,
         });
-        expect(windows).toEqual([
-            {
-                scope: "",
-                window: "5-hour limit remaining",
-                remainingPercent: 87.7,
-                resetsAt: "2026-12-11T22:00:00.123Z",
-            },
-            {
-                scope: "",
-                window: "Weekly limit remaining",
-                remainingPercent: 0,
-                resetsAt: "2026-12-14T00:00:00.000Z",
-            },
-        ]);
         expect(calls.map((call) => call.url)).toEqual(["https://kimi.example/coding/v1/usages"]);
+    });
+
+    it("is not exhausted while every window has room", async () => {
+        const home = await kimiHome();
+        const roomy: typeof fetch = async () =>
+            Response.json({
+                usages: { limit_5h: { used_ratio: 0.5, reset_time: "2026-12-11T22:00:00Z" } },
+            });
+        const usage = usageOf(await read(home, roomy));
+        expect(usage.exhausted).toBe(false);
+        expect(usage.windows.weekly).toBeNull();
     });
 
     it("uses a credential the Kimi CLI renewed meanwhile instead of refreshing", async () => {
@@ -120,27 +160,15 @@ describe("readKimiUsage", () => {
             if (calls.length === 0) await writeCredential(home, NEW_TOKEN);
             return base(input, init);
         };
-        const windows = await readKimiUsage({
-            environment: { KIMI_CODE_HOME: home },
-            fetch: fetchAndRenew,
-        });
-        expect(windows).toHaveLength(2);
-        expect(calls.map((call) => call.url.split("/").at(-1))).toEqual(["usages", "usages"]);
+        expect((await read(home, fetchAndRenew)).kind).toBe("usage");
+        expect(kinds(calls)).toEqual(["usages", "usages"]);
     });
 
     it("refreshes once after a 401 and retries once, writing the new tokens back atomically", async () => {
         const home = await kimiHome();
         const calls: Call[] = [];
-        const windows = await readKimiUsage({
-            environment: { KIMI_CODE_HOME: home },
-            fetch: fakeKimi(NEW_TOKEN, calls),
-        });
-        expect(windows).toHaveLength(2);
-        expect(calls.map((call) => call.url.split("/").at(-1))).toEqual([
-            "usages",
-            "token",
-            "usages",
-        ]);
+        expect((await read(home, fakeKimi(NEW_TOKEN, calls))).kind).toBe("usage");
+        expect(kinds(calls)).toEqual(["usages", "token", "usages"]);
         const form = new URLSearchParams(calls[1]?.body ?? "");
         expect(form.get("grant_type")).toBe("refresh_token");
         expect(form.get("refresh_token")).toBe(REFRESH_TOKEN);
@@ -153,60 +181,47 @@ describe("readKimiUsage", () => {
         expect(await readdir(join(home, "credentials"))).toEqual(["account.json"]);
     });
 
-    it("reports nothing when the refresh fails or the retry is rejected again", async () => {
-        const refused = await kimiHome();
+    it("is signed out when Kimi refuses the refresh, and unavailable when the retry is rejected again", async () => {
         const refusedCalls: Call[] = [];
-        expect(
-            await readKimiUsage({
-                environment: { KIMI_CODE_HOME: refused },
-                fetch: fakeKimi(NEW_TOKEN, refusedCalls, 401),
-            }),
-        ).toBeUndefined();
-        expect(refusedCalls.map((call) => call.url.split("/").at(-1))).toEqual(["usages", "token"]);
+        expect(await read(await kimiHome(), fakeKimi(NEW_TOKEN, refusedCalls, 401))).toEqual({
+            kind: "signed_out",
+        });
+        expect(kinds(refusedCalls)).toEqual(["usages", "token"]);
 
-        const rejected = await kimiHome();
         const rejectedCalls: Call[] = [];
-        expect(
-            await readKimiUsage({
-                environment: { KIMI_CODE_HOME: rejected },
-                fetch: fakeKimi("some-other-token", rejectedCalls),
-            }),
-        ).toBeUndefined();
-        expect(rejectedCalls.map((call) => call.url.split("/").at(-1))).toEqual([
-            "usages",
-            "token",
-            "usages",
-        ]);
+        expect(await read(await kimiHome(), fakeKimi("some-other-token", rejectedCalls))).toEqual({
+            kind: "unavailable",
+        });
+        expect(kinds(rejectedCalls)).toEqual(["usages", "token", "usages"]);
     });
 
-    it("returns nothing, without throwing, for network errors, bad bodies and missing sign-in", async () => {
+    it("is unavailable for a failing refresh service", async () => {
+        const calls: Call[] = [];
+        expect(await read(await kimiHome(), fakeKimi(NEW_TOKEN, calls, 503))).toEqual({
+            kind: "unavailable",
+        });
+        expect(kinds(calls)).toEqual(["usages", "token"]);
+    });
+
+    it("is unavailable, without throwing, for network errors and bad bodies", async () => {
         const home = await kimiHome();
-        const environment = { KIMI_CODE_HOME: home };
+        const unavailable = { kind: "unavailable" };
         expect(
-            await readKimiUsage({
-                environment,
-                fetch: (async () => Promise.reject(new Error("offline"))) as typeof fetch,
-            }),
-        ).toBeUndefined();
+            await read(home, (async () => Promise.reject(new Error("offline"))) as typeof fetch),
+        ).toEqual(unavailable);
+        expect(await read(home, (async () => new Response("not json")) as typeof fetch)).toEqual(
+            unavailable,
+        );
         expect(
-            await readKimiUsage({
-                environment,
-                fetch: (async () => new Response("not json")) as typeof fetch,
-            }),
-        ).toBeUndefined();
-        expect(
-            await readKimiUsage({
-                environment,
-                fetch: (async () => new Response("{}", { status: 500 })) as typeof fetch,
-            }),
-        ).toBeUndefined();
+            await read(home, (async () => new Response("{}", { status: 500 })) as typeof fetch),
+        ).toEqual(unavailable);
+    });
+
+    it("is signed out when there is no credential or no Kimi folder at all", async () => {
+        const home = await kimiHome();
         await rm(join(home, "credentials", "account.json"));
-        expect(
-            await readKimiUsage({ environment, fetch: fakeKimi(OLD_TOKEN, []) }),
-        ).toBeUndefined();
-        expect(
-            await readKimiUsage({ environment: { KIMI_CODE_HOME: join(home, "missing") } }),
-        ).toBeUndefined();
+        expect(await read(home, fakeKimi(OLD_TOKEN, []))).toEqual({ kind: "signed_out" });
+        expect(await read(join(home, "missing"))).toEqual({ kind: "signed_out" });
     });
 
     it("never puts a token in a returned payload or a thrown error", async () => {
@@ -220,16 +235,7 @@ describe("readKimiUsage", () => {
         ]) {
             await writeCredential(home, OLD_TOKEN);
             try {
-                outcomes.push(
-                    String(
-                        JSON.stringify(
-                            await readKimiUsage({
-                                environment: { KIMI_CODE_HOME: home },
-                                fetch: fetchImpl,
-                            }),
-                        ),
-                    ),
-                );
+                outcomes.push(JSON.stringify(await read(home, fetchImpl)));
             } catch (error) {
                 outcomes.push(String(error));
             }
@@ -243,19 +249,19 @@ describe("readKimiUsage", () => {
 
     it("shows in agent_options usage as 5-hour and weekly windows, the exhausted weekly first", async () => {
         const home = await kimiHome();
-        const usage = await readKimiUsage({
-            environment: { KIMI_CODE_HOME: home },
-            fetch: fakeKimi(OLD_TOKEN, []),
-        });
+        const usage = usageOf(await read(home, fakeKimi(OLD_TOKEN, [])));
+        const rows = kimiHarnessWindows(usage);
+        expect(rows.map((row) => [row.window, row.remainingPercent])).toEqual([
+            ["5-hour limit remaining", 87.7],
+            ["Weekly limit remaining", 0],
+        ]);
         const text = formatAgentOptionsUsage({
             current: { harness: "kimi_code", provider: "kimi_code" },
             harnesses: [
                 {
                     id: "kimi_code",
                     name: "Kimi Code",
-                    providers: [
-                        { id: "kimi_code", name: "Kimi Code", models: [], usage: usage ?? [] },
-                    ],
+                    providers: [{ id: "kimi_code", name: "Kimi Code", models: [], usage: rows }],
                 },
             ],
         } as never);
