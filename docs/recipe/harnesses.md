@@ -129,7 +129,11 @@ with its harness, accounts, and efforts, as they were when the conversation bega
 change, so the prompt cache holds. When the list changes, the agent gets a hidden system notice
 with the lines removed and added. `agent_options` lists the current models, and
 `agent_options({ usage: true })` adds each account's quota: the daemon's latest reading for
-Claude, Codex, and Grok accounts, and what Antigravity reports for its own.
+Claude, Codex, and Grok accounts, and what Antigravity and Kimi Code report for their own. Kimi Code's
+five-hour, weekly, and monthly windows come from the usage endpoint of the base URL in Kimi's own
+`config.toml`, read with Kimi's signed-in credential at most every five minutes. A rejected token is
+re-read from Kimi's credential file, then renewed once, and the read retried once; a failed read
+shows the last good one, or nothing. The app's usage panel does not show it.
 
 There is no per-harness reach setting. To keep a harness out of new agents' choices, disable it
 (`enabled = false`) or narrow its models with `include_models` and `exclude_models`; a provider's

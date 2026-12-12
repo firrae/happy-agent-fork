@@ -104,6 +104,7 @@ import {
 import { refreshForeignAgentModels } from "./impl/foreignAgentModels.js";
 import { refreshOpenAICompatibleMetadata } from "./impl/openAICompatibleModels.js";
 import { readAntigravityUsage, type HarnessUsageWindow } from "./impl/harnessUsage.js";
+import { readKimiUsage } from "./impl/kimiUsage.js";
 import {
     hasConfiguredProviderUsageSource,
     loadConfiguredProviderUsage,
@@ -3175,12 +3176,12 @@ export class ConfigModule implements AgentModule {
 
     /**
      * The quota a foreign agent with its own login reports for its account, read at most every
-     * few minutes and only when an agent asks for its options. Only Antigravity reports one;
-     * undefined means no reading.
+     * few minutes and only when an agent asks for its options. Antigravity and Kimi Code report
+     * one; undefined means no reading. A Kimi read that fails keeps the last good reading.
      */
     async harnessUsage(providerId: string): Promise<readonly HarnessUsageWindow[] | undefined> {
-        const harness = this.configuration.values.harnesses[providerId];
-        if (harness?.type !== "antigravity" || !this.isProviderEnabled(providerId))
+        const type = this.configuration.values.harnesses[providerId]?.type;
+        if ((type !== "antigravity" && type !== "kimi-code") || !this.isProviderEnabled(providerId))
             return undefined;
         const cached = this.#harnessUsage.get(providerId);
         if (cached !== undefined && Date.now() - cached.at < HARNESS_USAGE_MAX_AGE_MS) {
@@ -3191,10 +3192,13 @@ export class ConfigModule implements AgentModule {
         );
         if (route === undefined) return undefined;
         // The account the agent itself signs in with: the machine's environment and its harness's.
-        const reading = readAntigravityUsage({
-            ...process.env,
-            ...foreignAgentStart(route).env,
-        }).catch(() => undefined);
+        const environment = { ...process.env, ...foreignAgentStart(route).env };
+        const reading =
+            type === "kimi-code"
+                ? readKimiUsage({ environment })
+                      .catch(() => undefined)
+                      .then(async (read) => read ?? (await cached?.reading))
+                : readAntigravityUsage(environment).catch(() => undefined);
         this.#harnessUsage.set(providerId, { at: Date.now(), reading });
         return await reading;
     }
